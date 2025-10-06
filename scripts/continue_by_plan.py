@@ -4,6 +4,7 @@ import pathlib
 import re
 import sys
 from typing import Dict, List
+import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PLAN = ROOT / "docs" / "plan.md"
@@ -18,7 +19,14 @@ def load_steps() -> List[Dict]:
     steps = []
     import yaml
     for b in blocks:
-        data = yaml.safe_load("step:\n" + b)
+        # Нормализуем отступы: убираем все ведущие пробелы и заново отступаем двумя пробелами
+        lines = []
+        for line in b.splitlines():
+            if not line.strip():
+                continue
+            lines.append("  " + line.lstrip())
+        normalized = "\n".join(lines) + "\n"
+        data = yaml.safe_load("step:\n" + normalized)
         steps.append(data["step"])
     return steps
 

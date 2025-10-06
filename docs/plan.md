@@ -5,7 +5,7 @@
 ```yaml
 step:
   id: PLAN-CORE-001
-  title: products:batch — приём каталога
+  title: "products:batch — приём каталога"
   depends_on: []
   produces:
     - src/core/api/products_batch.py
@@ -22,7 +22,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-002
-  title: offers:batch — SKU
+  title: "offers:batch — SKU"
   depends_on: [PLAN-CORE-001]
   produces:
     - src/core/api/offers_batch.py
@@ -38,7 +38,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-003
-  title: prices:batch — цены
+  title: "prices:batch — цены"
   depends_on: [PLAN-CORE-002]
   produces:
     - src/core/api/prices_batch.py
@@ -52,7 +52,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-004
-  title: stocks:batch — остатки
+  title: "stocks:batch — остатки"
   depends_on: [PLAN-CORE-003]
   produces:
     - src/core/api/stocks_batch.py
@@ -64,7 +64,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-005
-  title: GET /orders — дельта updated_since
+  title: "GET /orders — дельта updated_since"
   depends_on: []
   produces:
     - src/core/api/orders_list.py
@@ -78,7 +78,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-006
-  title: Middleware идемпотентности (Idempotency-Key, 72ч)
+  title: "Middleware идемпотентности (Idempotency-Key, 72ч)"
   depends_on: []
   produces:
     - src/core/mw/idempotency.py
