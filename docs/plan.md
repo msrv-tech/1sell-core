@@ -4,39 +4,87 @@
 
 ```yaml
 step:
-  id: PLAN-001
-  title: Базовый каркас API /v1/orders
+  id: PLAN-CORE-001
+  title: products:batch — приём каталога
   depends_on: []
   produces:
-    - src/app/orders/__init__.py
-    - src/app/orders/routes.py
-    - tests/test_orders_routes.py
+    - src/core/api/products_batch.py
+    - tests/test_products_batch.py
   contracts:
-    - contracts/http/repo-a.openapi.yaml#/paths/~1v1~1orders/get
+    - contracts/http/core.openapi.yaml#/paths/~1products:batch/post
   acceptance:
-    - GET /v1/orders возвращает 200 и пустой массив []
-    - Линтеры и тесты проходят
+    - Принимает массив Product; идемпотентность, частичные успехи
   checklist:
-    - Сгенерировать маршруты из OpenAPI или набросать вручную
-    - Добавить пустую реализацию и тест на 200/[]
+    - Уточнить/подтвердить OpenAPI при необходимости
+    - Реализовать эндпоинт и тесты
 ```
 
 ```yaml
 step:
-  id: PLAN-002
-  title: POST /v1/orders (создание)
-  depends_on: [PLAN-001]
+  id: PLAN-CORE-002
+  title: offers:batch — SKU
+  depends_on: [PLAN-CORE-001]
   produces:
-    - src/app/orders/usecases/create_order.py
-    - tests/test_create_order.py
+    - src/core/api/offers_batch.py
+    - tests/test_offers_batch.py
   contracts:
-    - contracts/http/repo-a.openapi.yaml#/paths/~1v1~1orders/post
+    - contracts/http/core.openapi.yaml#/paths/~1offers:batch/post
   acceptance:
-    - 201 + JSON по dto/order.yaml
-    - Валидация обязательных полей; 400 для ошибок
+    - Offer с product_id и sku; идемпотентность
   checklist:
-    - Реализовать use-case
-    - Добавить тесты на 201 и 400
+    - Реализация и тесты
 ```
 
+```yaml
+step:
+  id: PLAN-CORE-003
+  title: prices:batch — цены
+  depends_on: [PLAN-CORE-002]
+  produces:
+    - src/core/api/prices_batch.py
+    - tests/test_prices_batch.py
+  contracts:
+    - contracts/http/core.openapi.yaml#/paths/~1prices:batch/post
+  acceptance:
+    - price_type/amount валидны; частичные успехи
+```
 
+```yaml
+step:
+  id: PLAN-CORE-004
+  title: stocks:batch — остатки
+  depends_on: [PLAN-CORE-003]
+  produces:
+    - src/core/api/stocks_batch.py
+    - tests/test_stocks_batch.py
+  contracts:
+    - contracts/http/core.openapi.yaml#/paths/~1stocks:batch/post
+```
+
+```yaml
+step:
+  id: PLAN-CORE-005
+  title: GET /orders — дельта updated_since
+  depends_on: []
+  produces:
+    - src/core/api/orders_list.py
+    - tests/test_orders_list.py
+  contracts:
+    - contracts/http/core.openapi.yaml#/paths/~1orders/get
+  acceptance:
+    - Возвращает дельту; X-Next-Updated-Since; фильтры status/channel
+```
+
+```yaml
+step:
+  id: PLAN-CORE-006
+  title: Middleware идемпотентности (Idempotency-Key, 72ч)
+  depends_on: []
+  produces:
+    - src/core/mw/idempotency.py
+    - tests/test_idempotency_mw.py
+  contracts:
+    - specs/15_platform-core-api.md#Идемпотентность
+  acceptance:
+    - Повтор с тем же ключом/телом → прежний ответ; иначе 409
+```

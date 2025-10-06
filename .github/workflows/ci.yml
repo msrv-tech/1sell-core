@@ -1,17 +1,23 @@
 name: CI
 on: [push, pull_request]
 env:
-  CONTRACTS_TAG: contracts-v0.1.0
+  CONTRACTS_TAG: contracts-v0.1.2
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Download contracts
+        env:
+          GH_TOKEN: ${{ secrets.CONTRACTS_TOKEN }}
         run: |
-          curl -sSL -o contracts.tar.gz \
-            https://github.com/msrv-tech/1sell-orchestrator/releases/download/$CONTRACTS_TAG/contracts-$CONTRACTS_TAG.tar.gz
           mkdir -p contracts
+          echo "Downloading contracts asset via gh CLI..."
+          gh release download "$CONTRACTS_TAG" \
+            --repo msrv-tech/1sell-orchestrator \
+            -p "contracts-$CONTRACTS_TAG.tar.gz" \
+            --output contracts.tar.gz
+          echo "Extracting..."
           tar -xzf contracts.tar.gz --strip-components=1 -C contracts
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
