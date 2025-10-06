@@ -1,0 +1,23 @@
+name: CI
+on: [push, pull_request]
+env:
+  CONTRACTS_TAG: contracts-v0.1.0
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download contracts
+        run: |
+          curl -sSL -o contracts.tar.gz \
+            https://github.com/msrv-tech/1sell-orchestrator/releases/download/$CONTRACTS_TAG/contracts-$CONTRACTS_TAG.tar.gz
+          mkdir -p contracts
+          tar -xzf contracts.tar.gz --strip-components=1 -C contracts
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Validate contracts
+        run: make contracts:validate
+      - name: Lint
+        run: make lint
+      - name: Test
+        run: make test
