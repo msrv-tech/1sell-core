@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-import re, json, sys, subprocess, pathlib
-from typing import List, Dict
+import json
+import pathlib
+import re
+import sys
+from typing import Dict, List
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PLAN = ROOT / "docs" / "plan.md"
