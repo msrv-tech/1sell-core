@@ -1,9 +1,9 @@
-.PHONY: plan.next verify lint test contracts:validate
+.PHONY: plan.next verify lint test contracts-validate
 
 plan.next:
 	python3 scripts/continue_by_plan.py
 
-verify: lint test contracts:validate
+verify: lint test contracts-validate
 
 lint:
 	ruff check .
@@ -11,5 +11,5 @@ lint:
 test:
 	pytest -q
 
-contracts:validate:
+contracts-validate:
 	python3 scripts/validate_openapi.py contracts/http/core.openapi.yaml
