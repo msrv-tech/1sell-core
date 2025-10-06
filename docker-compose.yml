@@ -7,5 +7,7 @@ services:
       - .:/app
     environment:
       - CONTRACTS_TAG=contracts-v0.1.2
-    command: sleep infinity
+    command: sh -lc "uvicorn src.core.api.products_batch:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
 

@@ -115,6 +115,9 @@ try:
     from .offers_batch import router as offers_router  # type: ignore
 
     app.include_router(offers_router, prefix="/api/v1")
+    from .prices_batch import router as prices_router  # type: ignore
+
+    app.include_router(prices_router, prefix="/api/v1")
 except Exception:
     # Безопасно игнорируем, если модуль ещё не готов
     pass
