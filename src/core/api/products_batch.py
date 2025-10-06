@@ -110,5 +110,13 @@ def products_batch(
 
 app = FastAPI()
 app.include_router(router, prefix="/api/v1")
+try:
+    # Подключаем и другие batch-роуты, если модуль доступен
+    from .offers_batch import router as offers_router  # type: ignore
+
+    app.include_router(offers_router, prefix="/api/v1")
+except Exception:
+    # Безопасно игнорируем, если модуль ещё не готов
+    pass
 
 
