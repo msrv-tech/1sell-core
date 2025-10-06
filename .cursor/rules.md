@@ -7,13 +7,15 @@ TRIGGER PHRASE:
 - "continue by plan docs/plan.md"
 
 ON TRIGGER:
-- Запусти make plan.next
+- Запусти docker compose build
+- Запусти make plan.next (всё выполняется внутри Docker)
 - Открой .cursor/next_hint.txt и следуй инструкциям
 - Реализуй ТОЛЬКО выбранный шаг (см. docs/tasks/PLAN-*.md)
-- Запусти make verify
+- Запусти make verify (внутри Docker)
 
 FORBIDDEN:
 - Менять docs/plan.md (кроме состояния .planstate.json автоматически)
 - Выходить за рамки acceptance/checklist шагa
+- Запускать локальные python/pip/pytest/ruff вне Docker
 
 

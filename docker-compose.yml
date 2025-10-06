@@ -1,0 +1,11 @@
+version: "3.9"
+services:
+  app:
+    build: .
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      - CONTRACTS_TAG=contracts-v0.1.2
+    command: sleep infinity
+

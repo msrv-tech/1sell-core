@@ -1,16 +1,24 @@
-.PHONY: plan.next verify lint test contracts-validate
+.PHONY: plan.next verify lint test contracts-validate docker.build docker.verify
 
 plan.next:
-	python3 scripts/continue_by_plan.py
+	docker compose run --rm app python3 scripts/continue_by_plan.py
 
-verify: lint test contracts-validate
+verify: docker.verify
 
 lint:
-	ruff check .
+	docker compose run --rm app ruff check .
 
 test:
 	# Allow exit code 5 (no tests collected) without failing CI
-	pytest -q || { ec=$$?; [ $$ec -eq 5 ] || exit $$ec; }
+	docker compose run --rm app sh -lc 'pytest -q || { ec=$$?; [ $$ec -eq 5 ] || exit $$ec; }'
 
 contracts-validate:
-	python3 scripts/validate_openapi.py contracts/http/core.openapi.yaml
+	docker compose run --rm app python3 scripts/validate_openapi.py contracts/http/core.openapi.yaml
+
+docker.build:
+	docker compose build --pull
+
+docker.verify: docker.build
+	docker compose run --rm app make lint
+	docker compose run --rm app make test
+	docker compose run --rm app make contracts-validate
