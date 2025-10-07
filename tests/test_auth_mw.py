@@ -1,5 +1,3 @@
-import os
-
 from fastapi.testclient import TestClient
 
 from src.core.api.products_batch import app

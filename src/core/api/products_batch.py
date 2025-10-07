@@ -113,6 +113,9 @@ try:
     from ..mw.auth import AuthMiddleware  # type: ignore
 
     app.add_middleware(AuthMiddleware)
+    from ..mw.ratelimit import RateLimitMiddleware  # type: ignore
+
+    app.add_middleware(RateLimitMiddleware)
 except Exception:
     pass
 app.include_router(router, prefix="/api/v1")
