@@ -87,6 +87,30 @@ class TraceLoggingMiddleware(BaseHTTPMiddleware):
         except Exception:
             pass
 
+        # Опциональная запись аудита в БД
+        try:
+            import os
+            if os.getenv("AUDIT_TO_DB") == "1":
+                from sqlalchemy import MetaData, Table
+                from .db import session_scope
+
+                with session_scope() as s:
+                    t = Table("audit_logs", MetaData(), autoload_with=s.bind)
+                    s.execute(
+                        t.insert().values(
+                            level="ERROR" if response.status_code >= 500 else "INFO",
+                            message="request",
+                            trace_id=trace_id,
+                            path=request.url.path,
+                            method=request.method,
+                            status=response.status_code,
+                            context=None,
+                        )
+                    )
+                    s.commit()
+        except Exception:
+            pass
+
         return response
 
 
