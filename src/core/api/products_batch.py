@@ -148,6 +148,9 @@ try:
     from .products_list import router as products_router  # type: ignore
 
     app.include_router(products_router, prefix="/api/v1")
+    from .internal_api_keys import router as internal_keys_router  # type: ignore
+
+    app.include_router(internal_keys_router)
 except Exception:
     # Безопасно игнорируем, если модуль ещё не готов
     pass
