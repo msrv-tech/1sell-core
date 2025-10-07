@@ -85,3 +85,60 @@ step:
   acceptance:
     - make docker.verify проходит локально и в CI
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-013
+  title: Docker Postgres (service pg + volume + healthcheck)
+  depends_on: []
+  produces:
+    - docker-compose.yml
+    - .env.example
+  contracts:
+    - specs/15_platform-core-api.md
+  acceptance:
+    - docker compose up -d поднимает pg:16 с volume и healthcheck=healthy
+```
+
+```yaml
+step:
+  id: PLAN-CORE-014
+  title: Alembic и базовая схема
+  depends_on: [PLAN-CORE-013]
+  produces:
+    - alembic.ini
+    - alembic/versions/*.py
+  contracts:
+    - specs/07_модель_данных_уточнённо.md
+  acceptance:
+    - alembic upgrade head создаёт таблицы (products/offers/prices/stocks/orders/order_items)
+```
+
+```yaml
+step:
+  id: PLAN-CORE-015
+  title: Подключение SQLAlchemy в приложении
+  depends_on: [PLAN-CORE-014]
+  produces:
+    - src/core/db.py
+    - src/core/repositories/__init__.py
+  contracts:
+    - specs/15_platform-core-api.md
+  acceptance:
+    - health/ready учитывают соединение к БД; сессия создаётся через единый провайдер
+```
+
+```yaml
+step:
+  id: PLAN-CORE-016
+  title: Идемпотентность: таблица idempotency
+  depends_on: [PLAN-CORE-015]
+  produces:
+    - alembic/versions/*_idempotency.py
+    - src/core/mw/idempotency_db.py
+    - tests/test_idempotency_db.py
+  contracts:
+    - specs/15_platform-core-api.md#Идемпотентность
+  acceptance:
+    - Повтор с тем же ключом и телом возвращает сохранённый ответ из БД; с другим телом → 409
+```

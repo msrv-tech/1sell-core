@@ -6,3 +6,6 @@ pytest>=7.4.0
 ruff>=0.5.0
 uvicorn>=0.30.0
 prometheus-client>=0.20.0
+SQLAlchemy>=2.0.30
+alembic>=1.13.2
+psycopg2-binary>=2.9.9
