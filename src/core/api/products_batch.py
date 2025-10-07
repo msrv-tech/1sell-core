@@ -154,6 +154,9 @@ try:
     from .webhooks import router as webhooks_router  # type: ignore
 
     app.include_router(webhooks_router)
+    from ..admin import router as admin_router  # type: ignore
+
+    app.include_router(admin_router)
 except Exception:
     # Безопасно игнорируем, если модуль ещё не готов
     pass
