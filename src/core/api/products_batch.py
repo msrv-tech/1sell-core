@@ -109,6 +109,12 @@ def products_batch(
 
 
 app = FastAPI()
+try:
+    from ..mw.auth import AuthMiddleware  # type: ignore
+
+    app.add_middleware(AuthMiddleware)
+except Exception:
+    pass
 app.include_router(router, prefix="/api/v1")
 try:
     # Подключаем и другие batch-роуты, если модуль доступен

@@ -6,7 +6,6 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from sqlalchemy import MetaData, Table, update
 
-from ..mw.idempotency_mem import IdempotencyMemoryMiddleware  # re-use pattern if needed
 from ..db import session_scope
 
 
