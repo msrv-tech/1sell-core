@@ -151,6 +151,9 @@ try:
     from .internal_api_keys import router as internal_keys_router  # type: ignore
 
     app.include_router(internal_keys_router)
+    from .webhooks import router as webhooks_router  # type: ignore
+
+    app.include_router(webhooks_router)
 except Exception:
     # Безопасно игнорируем, если модуль ещё не готов
     pass
