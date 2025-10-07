@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, generate_latest
+from ..db import session_scope
+from sqlalchemy import text
 
 
 router = APIRouter()
@@ -25,8 +27,14 @@ def healthz():
 
 @router.get("/readyz")
 def readyz():
-    # В реальном приложении здесь проверка зависимостей (БД, кэш, очередь)
-    return {"ready": True}
+    # Проверяем соединение с БД: простой SELECT 1
+    try:
+        with session_scope() as s:  # noqa: F841 - побочный эффект подключения
+            s.execute(text("SELECT 1"))
+        db = True
+    except Exception:
+        db = False
+    return {"ready": db}
 
 
 @router.get("/metrics")

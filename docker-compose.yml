@@ -7,7 +7,35 @@ services:
       - .:/app
     environment:
       - CONTRACTS_TAG=contracts-v0.1.2
+      - DB_HOST=pg
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+    depends_on:
+      pg:
+        condition: service_healthy
     command: sh -lc "uvicorn src.core.api.products_batch:app --host 0.0.0.0 --port 8000"
     ports:
       - "8000:8000"
+
+  pg:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "5432:5432"
+
+volumes:
+  db-data:
 
