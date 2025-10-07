@@ -1,4 +1,50 @@
 name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      pg:
+        image: postgres:16
+        env:
+          POSTGRES_DB: onesell
+          POSTGRES_USER: onesell
+          POSTGRES_PASSWORD: onesell
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U onesell -d onesell"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff pytest
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: onesell
+          DB_USER: onesell
+          DB_PASSWORD: onesell
+          RUN_DB_TESTS: '1'
+        run: |
+          alembic upgrade head
+          pytest -q
+name: CI
 on: [push, pull_request]
 env:
   CONTRACTS_TAG: contracts-v0.1.2
