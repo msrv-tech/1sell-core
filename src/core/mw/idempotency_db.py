@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import datetime, timedelta, timezone
 from typing import Dict
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response, JSONResponse
@@ -32,7 +30,7 @@ class IdempotencyDBMiddleware(BaseHTTPMiddleware):
         body_hash = hashlib.sha256(body).hexdigest()
 
         # Повторяем ответ, если запись найдена и хэш совпадает
-        with session_scope() as s:  # type: Session
+        with session_scope() as s:
             row = s.execute(select(_Idem.c.body_hash, _Idem.c.status_code, _Idem.c.headers, _Idem.c.content).where(_Idem.c.key == key)).first()
             if row:
                 stored_hash, status_code, headers, content = row
@@ -63,7 +61,7 @@ class IdempotencyDBMiddleware(BaseHTTPMiddleware):
             "content": content,
             "expires_at": expires_at,
         }
-        with session_scope() as s:  # type: Session
+        with session_scope() as s:
             stmt = (
                 pg_insert(_Idem)
                 .values(**record)
