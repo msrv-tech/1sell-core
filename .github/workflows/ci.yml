@@ -37,6 +37,8 @@ jobs:
             --output contracts.tar.gz
           echo "Extracting..."
           tar -xzf contracts.tar.gz --strip-components=1 -C contracts
+          # make contracts readonly
+          chmod -R a-w contracts
 
       - uses: actions/setup-python@v5
         with:
@@ -53,6 +55,11 @@ jobs:
 
       - name: Validate contracts
         run: python3 scripts/validate_openapi.py contracts/http/core.openapi.yaml
+
+      - name: Assert contracts are not tracked by git
+        run: |
+          if git ls-files --error-unmatch contracts || git ls-files contracts | grep -q .; then
+            echo "contracts/ должен быть вне трекинга git"; exit 1; fi
 
       - name: Run tests (DB)
         env:
