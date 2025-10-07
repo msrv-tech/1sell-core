@@ -5,6 +5,7 @@
 ```yaml
 step:
   id: PLAN-CORE-001
+  task_ref: TASK-1001
   title: "products:batch — приём каталога"
   depends_on: []
   produces:
@@ -22,6 +23,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-002
+  task_ref: TASK-1002
   title: "offers:batch — SKU"
   depends_on: [PLAN-CORE-001]
   produces:
@@ -38,6 +40,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-003
+  task_ref: TASK-1003
   title: "prices:batch — цены"
   depends_on: [PLAN-CORE-002]
   produces:
@@ -52,6 +55,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-004
+  task_ref: TASK-1004
   title: "stocks:batch — остатки"
   depends_on: [PLAN-CORE-003]
   produces:
@@ -64,6 +68,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-005
+  task_ref: TASK-1005
   title: "GET /orders — дельта updated_since"
   depends_on: []
   produces:
@@ -78,6 +83,7 @@ step:
 ```yaml
 step:
   id: PLAN-CORE-006
+  task_ref: TASK-1013
   title: "Middleware идемпотентности (Idempotency-Key, 72ч)"
   depends_on: []
   produces:
