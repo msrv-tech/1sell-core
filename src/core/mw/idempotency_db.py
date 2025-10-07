@@ -5,7 +5,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Dict
 
-from sqlalchemy import select, insert
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -63,7 +64,12 @@ class IdempotencyDBMiddleware(BaseHTTPMiddleware):
             "expires_at": expires_at,
         }
         with session_scope() as s:  # type: Session
-            s.execute(insert(_Idem).values(**record).prefix_with("ON CONFLICT (key) DO NOTHING"))
+            stmt = (
+                pg_insert(_Idem)
+                .values(**record)
+                .on_conflict_do_nothing(index_elements=[_Idem.c.key])
+            )
+            s.execute(stmt)
 
         return new_resp
 

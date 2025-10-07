@@ -127,6 +127,9 @@ try:
     from .health import router as health_router  # type: ignore
 
     app.include_router(health_router)
+    from .catalog import router as catalog_router  # type: ignore
+
+    app.include_router(catalog_router, prefix="/api/v1")
 except Exception:
     # Безопасно игнорируем, если модуль ещё не готов
     pass
