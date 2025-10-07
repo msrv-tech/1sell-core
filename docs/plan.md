@@ -61,3 +61,57 @@ step:
   produces: []
   acceptance: []
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-023
+  title: POST /api/v1/orders — создание заказа
+  depends_on: []
+  produces: []
+  acceptance: []
+```
+
+```yaml
+step:
+  id: PLAN-CORE-024
+  title: PATCH /api/v1/orders/statuses:batch — обновление статусов
+  depends_on: []
+  produces: []
+  acceptance: []
+```
+
+```yaml
+step:
+  id: PLAN-CORE-025
+  title: API-ключи/роли: auth middleware
+  depends_on: []
+  produces: []
+  acceptance: []
+```
+
+```yaml
+step:
+  id: PLAN-CORE-026
+  title: Rate limiting и защита от бурста
+  depends_on: []
+  produces: []
+  acceptance: []
+```
+
+```yaml
+step:
+  id: PLAN-CORE-027
+  title: Метрики/трейсинг по ключевым эндпоинтам
+  depends_on: []
+  produces: []
+  acceptance: []
+```
+
+```yaml
+step:
+  id: PLAN-CORE-028
+  title: Курсорная пагинация для orders
+  depends_on: []
+  produces: []
+  acceptance: []
+```
