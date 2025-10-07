@@ -4,93 +4,84 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-001
-  task_ref: TASK-1001
-  title: "products:batch — приём каталога"
+  id: PLAN-CORE-007
+  title: Подготовить health/ready/metrics endpoints
   depends_on: []
   produces:
-    - src/core/api/products_batch.py
-    - tests/test_products_batch.py
+    - src/core/api/health.py
+    - tests/test_health.py
   contracts:
-    - contracts/http/core.openapi.yaml#/paths/~1products:batch/post
+    - specs/15_platform-core-api.md
   acceptance:
-    - Принимает массив Product; идемпотентность, частичные успехи
-  checklist:
-    - Уточнить/подтвердить OpenAPI при необходимости
-    - Реализовать эндпоинт и тесты
+    - GET /healthz → 200; /readyz учитывает БД; /metrics отдаёт Prometheus
 ```
 
 ```yaml
 step:
-  id: PLAN-CORE-002
-  task_ref: TASK-1002
-  title: "offers:batch — SKU"
-  depends_on: [PLAN-CORE-001]
-  produces:
-    - src/core/api/offers_batch.py
-    - tests/test_offers_batch.py
-  contracts:
-    - contracts/http/core.openapi.yaml#/paths/~1offers:batch/post
-  acceptance:
-    - Offer с product_id и sku; идемпотентность
-  checklist:
-    - Реализация и тесты
-```
-
-```yaml
-step:
-  id: PLAN-CORE-003
-  task_ref: TASK-1003
-  title: "prices:batch — цены"
-  depends_on: [PLAN-CORE-002]
-  produces:
-    - src/core/api/prices_batch.py
-    - tests/test_prices_batch.py
-  contracts:
-    - contracts/http/core.openapi.yaml#/paths/~1prices:batch/post
-  acceptance:
-    - price_type/amount валидны; частичные успехи
-```
-
-```yaml
-step:
-  id: PLAN-CORE-004
-  task_ref: TASK-1004
-  title: "stocks:batch — остатки"
-  depends_on: [PLAN-CORE-003]
-  produces:
-    - src/core/api/stocks_batch.py
-    - tests/test_stocks_batch.py
-  contracts:
-    - contracts/http/core.openapi.yaml#/paths/~1stocks:batch/post
-```
-
-```yaml
-step:
-  id: PLAN-CORE-005
-  task_ref: TASK-1005
-  title: "GET /orders — дельта updated_since"
+  id: PLAN-CORE-008
+  title: Логирование JSON + trace_id
   depends_on: []
   produces:
-    - src/core/api/orders_list.py
-    - tests/test_orders_list.py
+    - src/core/logging.py
+    - tests/test_logging.py
   contracts:
-    - contracts/http/core.openapi.yaml#/paths/~1orders/get
+    - specs/15_platform-core-api.md
   acceptance:
-    - Возвращает дельту; X-Next-Updated-Since; фильтры status/channel
+    - Все запросы логируются с trace_id; ошибки → уровень error
 ```
 
 ```yaml
 step:
-  id: PLAN-CORE-006
-  task_ref: TASK-1013
-  title: "Middleware идемпотентности (Idempotency-Key, 72ч)"
+  id: PLAN-CORE-009
+  title: Ошибки API (единый формат)
   depends_on: []
   produces:
-    - src/core/mw/idempotency.py
-    - tests/test_idempotency_mw.py
+    - src/core/api/errors.py
+    - tests/test_errors.py
+  contracts:
+    - contracts/http/core.openapi.yaml
+  acceptance:
+    - Формат {error:{code,message,details,trace_id}} на 4xx/5xx
+```
+
+```yaml
+step:
+  id: PLAN-CORE-010
+  title: Временный in-memory idempotency storage
+  depends_on: []
+  produces:
+    - src/core/mw/idempotency_mem.py
+    - tests/test_idempotency_mem.py
   contracts:
     - specs/15_platform-core-api.md#Идемпотентность
   acceptance:
-    - Повтор с тем же ключом/телом → прежний ответ; иначе 409
+    - Повторные запросы с тем же ключом возвращают сохранённый ответ
+```
+
+```yaml
+step:
+  id: PLAN-CORE-011
+  title: Обновить документацию и примеры DTO
+  depends_on: []
+  produces:
+    - docs/examples/products.json
+    - docs/examples/orders.json
+  contracts:
+    - contracts/schemas/dto/*.yaml
+  acceptance:
+    - Примеры валидируются схемами; ссылки добавлены в README
+```
+
+```yaml
+step:
+  id: PLAN-CORE-012
+  title: Smoke docker target (make docker.verify)
+  depends_on: []
+  produces:
+    - Makefile
+    - .github/workflows/ci.yml
+  contracts:
+    - specs/15_platform-core-api.md
+  acceptance:
+    - make docker.verify проходит локально и в CI
 ```
