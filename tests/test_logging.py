@@ -43,5 +43,8 @@ def test_json_logging_with_trace_id():
     assert found is not None, "app.http log entry not found"
     assert found.get("trace_id") == "abc-123"
     assert found.get("status") == 200
+    assert "duration_ms" in found
+    assert "client_ip" in found
+    assert "user_agent" in found
 
 

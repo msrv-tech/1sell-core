@@ -29,7 +29,7 @@ class JSONFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
         # Дополнительные поля
-        for extra_key in ("trace_id", "path", "method", "status"):
+        for extra_key in ("trace_id", "path", "method", "status", "duration_ms", "client_ip", "user_agent"):
             if hasattr(record, extra_key):
                 payload[extra_key] = getattr(record, extra_key)
         return json.dumps(payload, ensure_ascii=False)
@@ -64,6 +64,9 @@ class TraceLoggingMiddleware(BaseHTTPMiddleware):
 
         # Логируем результат
         log_level = logging.ERROR if response.status_code >= 500 else logging.INFO
+        duration_ms = int((time.perf_counter() - start) * 1000)
+        client_ip = request.client.host if request.client else ""
+        user_agent = request.headers.get("User-Agent", "")
         self.logger.log(
             log_level,
             "request",
@@ -72,6 +75,9 @@ class TraceLoggingMiddleware(BaseHTTPMiddleware):
                 "path": request.url.path,
                 "method": request.method,
                 "status": response.status_code,
+                "duration_ms": duration_ms,
+                "client_ip": client_ip,
+                "user_agent": user_agent,
             },
         )
 
