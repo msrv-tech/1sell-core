@@ -130,6 +130,9 @@ try:
     from .catalog import router as catalog_router  # type: ignore
 
     app.include_router(catalog_router, prefix="/api/v1")
+    from .products_list import router as products_router  # type: ignore
+
+    app.include_router(products_router, prefix="/api/v1")
 except Exception:
     # Безопасно игнорируем, если модуль ещё не готов
     pass
