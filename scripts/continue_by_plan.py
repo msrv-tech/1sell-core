@@ -4,7 +4,6 @@ import pathlib
 import re
 import sys
 from typing import Dict, List
-import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PLAN = ROOT / "docs" / "plan.md"
