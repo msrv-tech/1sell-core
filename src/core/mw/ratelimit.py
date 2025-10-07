@@ -35,6 +35,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.buckets: Dict[str, TokenBucket] = {}
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        # поддержка динамической настройки в тестах/dev
+        env_rps = float(os.getenv("RATE_LIMIT_RPS", str(self.rps)))
+        env_burst = int(os.getenv("RATE_LIMIT_BURST", str(self.burst)))
+        if env_rps != self.rps or env_burst != self.burst:
+            self.rps = env_rps
+            self.burst = env_burst
+            self.buckets.clear()
         # Пропускаем health/metrics и публичный каталог
         path = request.url.path
         if path in ("/healthz", "/readyz", "/metrics") or path.startswith("/api/v1/catalog/"):

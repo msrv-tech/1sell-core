@@ -59,6 +59,7 @@ class TraceLoggingMiddleware(BaseHTTPMiddleware):
         trace_id_var.set(trace_id)
 
         # Не перехватываем исключения, чтобы их обработали глобальные обработчики
+        start = time.perf_counter()
         response = await call_next(request)
 
         # Логируем результат
@@ -79,9 +80,10 @@ class TraceLoggingMiddleware(BaseHTTPMiddleware):
 
         # Отправка метрик, если доступна функция
         try:
-            from .api.health import track_request  # lazy import, no heavy deps
+            from .api.health import track_request, observe_latency  # lazy import
 
             track_request(request.url.path, request.method, response.status_code)
+            observe_latency(request.url.path, request.method, time.perf_counter() - start)
         except Exception:
             pass
 
