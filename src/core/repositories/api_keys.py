@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy import MetaData, Table, select, update
 from sqlalchemy.orm import Session
 
