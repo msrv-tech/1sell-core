@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict
+# no additional typing imports required
 
 from fastapi import APIRouter, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, generate_latest

@@ -12,4 +12,9 @@
 1) В чате Cursor пишите: «продолжай реализацию по плану docs/plan.md»
 2) Либо запускайте: make plan.next, затем следуйте docs/tasks/PLAN-XXXX.md
 
+Примеры полезны для быстрой проверки контрактов:
+
+- Пример продуктов: docs/examples/products.json
+- Пример заказов: docs/examples/orders.json
+
 

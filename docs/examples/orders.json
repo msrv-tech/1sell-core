@@ -1,0 +1,13 @@
+[
+  {
+    "id": "o-1",
+    "status": "new",
+    "channel": "web",
+    "updated_at": "2025-01-01T10:00:00Z",
+    "items": [
+      {"offer_id": "sku-1", "qty": 1, "price": 100.0}
+    ]
+  }
+]
+
+
