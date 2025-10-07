@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Dict, Tuple
+from typing import Dict
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -30,14 +30,16 @@ class TokenBucket:
 class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app) -> None:
         super().__init__(app)
-        self.rps = float(os.getenv("RATE_LIMIT_RPS", "50"))
-        self.burst = int(os.getenv("RATE_LIMIT_BURST", "100"))
+        self.default_rps = float(os.getenv("RATE_LIMIT_RPS", "50"))
+        self.default_burst = int(os.getenv("RATE_LIMIT_BURST", "100"))
+        self.rps = self.default_rps
+        self.burst = self.default_burst
         self.buckets: Dict[str, TokenBucket] = {}
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         # поддержка динамической настройки в тестах/dev
-        env_rps = float(os.getenv("RATE_LIMIT_RPS", str(self.rps)))
-        env_burst = int(os.getenv("RATE_LIMIT_BURST", str(self.burst)))
+        env_rps = float(os.getenv("RATE_LIMIT_RPS") or self.default_rps)
+        env_burst = int(os.getenv("RATE_LIMIT_BURST") or self.default_burst)
         if env_rps != self.rps or env_burst != self.burst:
             self.rps = env_rps
             self.burst = env_burst

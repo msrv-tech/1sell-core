@@ -79,11 +79,10 @@ def list_orders(
     if wm:
         response.headers["X-Next-Updated-Since"] = wm
 
-    # Курсор для следующей страницы (если понадобится в будущем)
-    # Мы не возвращаем его в теле, контракт не требует; потребитель может
-    # передавать его обратно, если он известен из контекста клиента
-    # (оставлено для возможного расширения)
-    # next_cursor = _encode_cursor(start + len(page)) if start + len(page) < len(filtered) else None
+    # Курсор для следующей страницы через заголовок X-Next-Cursor
+    next_pos = start + len(page)
+    if next_pos < len(filtered):
+        response.headers["X-Next-Cursor"] = _encode_cursor(next_pos)
 
     return page
 
