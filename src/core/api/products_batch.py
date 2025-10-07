@@ -127,6 +127,9 @@ try:
     from .orders_create import router as orders_create_router  # type: ignore
 
     app.include_router(orders_create_router, prefix="/api/v1")
+    from .orders_statuses_batch import router as orders_statuses_router  # type: ignore
+
+    app.include_router(orders_statuses_router, prefix="/api/v1")
     from .health import router as health_router  # type: ignore
 
     app.include_router(health_router)
