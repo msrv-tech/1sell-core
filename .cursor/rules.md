@@ -12,6 +12,7 @@ ON TRIGGER:
 - Открой .cursor/next_hint.txt и следуй инструкциям
 - Реализуй ТОЛЬКО выбранный шаг (см. docs/tasks/PLAN-*.md)
 - Запусти make verify (внутри Docker)
+- После выполнения отметь задачу как выполненную и запушь новый комит
 
 FORBIDDEN:
 - Менять docs/plan.md (кроме состояния .planstate.json автоматически)

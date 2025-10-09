@@ -46,9 +46,9 @@ class BatchResult(BaseModel):
 router = APIRouter()
 
 
-# Простейшее хранилище «каталога» и ключей идемпотентности в памяти процесса
-_products_store: Dict[str, Dict[str, Any]] = {}
-_idempotency_store: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+# Простейшее мультиарендное хранилище и идемпотентность: ключ = tenant_id
+_products_store: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_idempotency_store: Dict[str, Dict[str, Tuple[str, Dict[str, Any]]]] = {}
 _lock = threading.Lock()
 
 
@@ -63,12 +63,21 @@ def products_batch(
     items: List[Dict[str, Any]],
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
-    # Проверка идемпотентности по ключу
+    # Вычисляем tenant
+    try:
+        from ..mw.tenant import get_tenant_id  # type: ignore
+
+        tenant_id = get_tenant_id()
+    except Exception:
+        tenant_id = "default"
+
+    # Проверка идемпотентности по ключу в рамках tenant
     body_hash = _hash_body(items)
     with _lock:
         if idempotency_key:
-            if idempotency_key in _idempotency_store:
-                stored_hash, stored_response = _idempotency_store[idempotency_key]
+            tenant_map = _idempotency_store.setdefault(tenant_id, {})
+            if idempotency_key in tenant_map:
+                stored_hash, stored_response = tenant_map[idempotency_key]
                 if stored_hash == body_hash:
                     # Повтор с тем же телом → вернуть прежний ответ
                     return stored_response
@@ -95,7 +104,8 @@ def products_batch(
 
         # upsert по external_id
         with _lock:
-            _products_store[product.external_id] = raw
+            bucket = _products_store.setdefault(tenant_id, {})
+            bucket[product.external_id] = raw
         succeeded += 1
 
     result = BatchResult(succeeded=succeeded, failed=len(errors), errors=errors or None)
@@ -103,7 +113,8 @@ def products_batch(
 
     with _lock:
         if idempotency_key:
-            _idempotency_store[idempotency_key] = (body_hash, response_dict)
+            tenant_map = _idempotency_store.setdefault(tenant_id, {})
+            tenant_map[idempotency_key] = (body_hash, response_dict)
 
     return response_dict
 
@@ -116,6 +127,9 @@ try:
     from ..mw.ratelimit import RateLimitMiddleware  # type: ignore
 
     app.add_middleware(RateLimitMiddleware)
+    from ..mw.tenant import TenantMiddleware  # type: ignore
+
+    app.add_middleware(TenantMiddleware)
 except Exception:
     pass
 app.include_router(router, prefix="/api/v1")
