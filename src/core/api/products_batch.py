@@ -153,6 +153,9 @@ try:
     from .orders_statuses_batch import router as orders_statuses_router  # type: ignore
 
     app.include_router(orders_statuses_router, prefix="/api/v1")
+    from .orders_export import router as orders_export_router  # type: ignore
+
+    app.include_router(orders_export_router, prefix="/api/v1")
     from .health import router as health_router  # type: ignore
 
     app.include_router(health_router)
@@ -168,11 +171,16 @@ try:
     from .webhooks import router as webhooks_router  # type: ignore
 
     app.include_router(webhooks_router)
+except Exception:
+    # Безопасно игнорируем, если модуль ещё не готов
+    pass
+
+# Подключаем админ-роутер отдельно, чтобы не зависеть от ошибок других импортов
+try:
     from ..admin import router as admin_router  # type: ignore
 
     app.include_router(admin_router)
 except Exception:
-    # Безопасно игнорируем, если модуль ещё не готов
     pass
 
 
