@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-035
-  title: Multitenancy MVP: tenant_id пропагция и фильтрация
-  task_ref: TASK-2041
+  id: PLAN-CORE-041
+  title: Multitenancy: RLS/политики и миграции
+  task_ref: TASK-2051
   depends_on: []
   produces: []
   acceptance: []
@@ -14,9 +14,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-036
-  title: Admin portal: управление API‑ключами и аудит (UI)
-  task_ref: TASK-2042
+  id: PLAN-CORE-042
+  title: Admin portal: управление арендаторами и ролями
+  task_ref: TASK-2052
   depends_on: []
   produces: []
   acceptance: []
@@ -24,9 +24,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-037
-  title: Export orders: выгрузка в CSV/JSON с курсором
-  task_ref: TASK-2043
+  id: PLAN-CORE-043
+  title: Backup/restore скрипты для БД (dev/ci)
+  task_ref: TASK-2053
   depends_on: []
   produces: []
   acceptance: []
@@ -34,9 +34,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-038
-  title: Contracts: автоген changelog по diff OAS/DTO
-  task_ref: TASK-2044
+  id: PLAN-CORE-044
+  title: Idempotency TTL и cleanup задачи
+  task_ref: TASK-2054
   depends_on: []
   produces: []
   acceptance: []
@@ -44,9 +44,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-039
-  title: Alerts: базовые алёрты по метрикам
-  task_ref: TASK-2045
+  id: PLAN-CORE-045
+  title: Metrics: экспорт в Prometheus pushgateway (optional)
+  task_ref: TASK-2055
   depends_on: []
   produces: []
   acceptance: []
@@ -54,9 +54,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-040
-  title: Performance tuning: индексы и профилирование
-  task_ref: TASK-2046
+  id: PLAN-CORE-046
+  title: Security review чек‑лист и фиксы
+  task_ref: TASK-2056
   depends_on: []
   produces: []
   acceptance: []
