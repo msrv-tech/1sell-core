@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-029
-  title: API Keys management (create/list/disable) + internal auth endpoints
-  task_ref: TASK-2031
+  id: PLAN-CORE-035
+  title: Multitenancy MVP: tenant_id пропагция и фильтрация
+  task_ref: TASK-2041
   depends_on: []
   produces: []
   acceptance: []
@@ -14,9 +14,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-030
-  title: Webhooks: прием входящих событий (orders.status_changed)
-  task_ref: TASK-2032
+  id: PLAN-CORE-036
+  title: Admin portal: управление API‑ключами и аудит (UI)
+  task_ref: TASK-2042
   depends_on: []
   produces: []
   acceptance: []
@@ -24,9 +24,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-031
-  title: Inbox jobs: планировщик и обработчик (ретраи)
-  task_ref: TASK-2033
+  id: PLAN-CORE-037
+  title: Export orders: выгрузка в CSV/JSON с курсором
+  task_ref: TASK-2043
   depends_on: []
   produces: []
   acceptance: []
@@ -34,9 +34,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-032
-  title: Audit trail: запись действий и ошибок в БД
-  task_ref: TASK-2034
+  id: PLAN-CORE-038
+  title: Contracts: автоген changelog по diff OAS/DTO
+  task_ref: TASK-2044
   depends_on: []
   produces: []
   acceptance: []
@@ -44,9 +44,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-033
-  title: Observability улучшения: structured logs + кореляция
-  task_ref: TASK-2035
+  id: PLAN-CORE-039
+  title: Alerts: базовые алёрты по метрикам
+  task_ref: TASK-2045
   depends_on: []
   produces: []
   acceptance: []
@@ -54,9 +54,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-034
-  title: Admin portal scaffold (read-only)
-  task_ref: TASK-2036
+  id: PLAN-CORE-040
+  title: Performance tuning: индексы и профилирование
+  task_ref: TASK-2046
   depends_on: []
   produces: []
   acceptance: []
