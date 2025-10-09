@@ -1,0 +1,28 @@
+groups:
+  - name: core-api
+    rules:
+      - alert: APIHighErrorRate
+        expr: |
+          sum(rate(http_request_errors_total[5m]))
+            /
+          sum(rate(http_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая доля 5xx"
+          description: "Error rate > 5% в течение 10 минут"
+
+      - alert: APIP95LatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_request_latency_seconds_bucket[5m]))
+          ) > 0.500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая латентность p95"
+          description: "p95 latency > 500ms в течение 10 минут"
+
