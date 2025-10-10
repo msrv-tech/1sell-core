@@ -77,7 +77,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         else:
             rps, burst = self.rps, self.burst
 
-        client_id = request.client.host if request.client else "local"
         key = f"{tenant_id or 'global'}::{request.url.path}"
         bucket = self.buckets.get(key)
         if not bucket:

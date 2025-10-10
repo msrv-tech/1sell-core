@@ -83,12 +83,19 @@ def admin_keys_disable(key: str = Form(...)):
 
 
 @router.get("/admin/audit", response_class=HTMLResponse)
-def admin_audit() -> HTMLResponse:
+def admin_audit(level: str | None = None, status: int | None = None, path: str | None = None) -> HTMLResponse:
     from sqlalchemy import MetaData, Table, select
 
     with session_scope() as s:
         t = Table("audit_logs", MetaData(), autoload_with=s.bind)
-        rows = s.execute(select(t).order_by(t.c.created_at.desc()).limit(50)).mappings().all()
+        stmt = select(t)
+        if level:
+            stmt = stmt.where(t.c.level == level)
+        if status is not None:
+            stmt = stmt.where(t.c.status == status)
+        if path:
+            stmt = stmt.where(t.c.path.ilike(f"%{path}%"))
+        rows = s.execute(stmt.order_by(t.c.created_at.desc()).limit(200)).mappings().all()
     def safe(v):
         return "" if v is None else str(v)
     body_rows = "".join(
@@ -98,9 +105,34 @@ def admin_audit() -> HTMLResponse:
     html = (
         "<!doctype html><html><head><meta charset='utf-8'><title>Audit Logs</title></head><body>"
         "<h1>Audit Logs</h1>"
+        "<form method='get' action='/admin/audit'>"
+        "Level: <input name='level' value='" + (level or "") + "'/> "
+        "Status: <input name='status' value='" + (str(status) if status is not None else "") + "'/> "
+        "Path: <input name='path' value='" + (path or "") + "'/> "
+        "<button>Filter</button> <a href='/admin/audit'>Reset</a>"
+        "</form>"
         "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Time</th><th>Level</th><th>Status</th><th>Path</th><th>Trace</th></tr></thead>"
         f"<tbody>{body_rows}</tbody></table>"
-        "<p><a href='/admin'>Back</a></p>"
+        "<p><a href='/admin/audit/report'>Report</a> · <a href='/admin'>Back</a></p>"
+        "</body></html>"
+    )
+    return HTMLResponse(content=html)
+
+
+@router.get("/admin/audit/report", response_class=HTMLResponse)
+def admin_audit_report() -> HTMLResponse:
+    from sqlalchemy import MetaData, Table, select, func
+
+    with session_scope() as s:
+        t = Table("audit_logs", MetaData(), autoload_with=s.bind)
+        rows = s.execute(select(t.c.status, func.count().label("cnt")).group_by(t.c.status).order_by(t.c.status)).all()
+    body_rows = "".join(f"<tr><td>{r.status}</td><td>{r.cnt}</td></tr>" for r in rows)
+    html = (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Audit Report</title></head><body>"
+        "<h1>Audit Report</h1>"
+        "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Status</th><th>Count</th></tr></thead>"
+        f"<tbody>{body_rows}</tbody></table>"
+        "<p><a href='/admin/audit'>Back to audit</a></p>"
         "</body></html>"
     )
     return HTMLResponse(content=html)

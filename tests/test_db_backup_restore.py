@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 from src.core.db import session_scope
