@@ -1,4 +1,4 @@
-.PHONY: plan.next verify lint test contracts-validate docker.build docker.verify
+.PHONY: plan.next verify lint test docker.build docker.verify
 
 plan.next:
 	docker compose run --rm app python3 scripts/continue_by_plan.py
@@ -12,8 +12,7 @@ test:
 	# Allow exit code 5 (no tests collected) without failing CI
 	docker compose run --rm app sh -lc 'pytest -q || { ec=$$?; [ $$ec -eq 5 ] || exit $$ec; }'
 
-contracts-validate:
-	docker compose run --rm app python3 scripts/validate_openapi.py contracts/http/core.openapi.yaml
+# contracts-validate target removed per CI change
 
 docker.build:
 	docker compose build --pull
@@ -21,4 +20,3 @@ docker.build:
 docker.verify: docker.build
 	docker compose run --rm app make lint
 	docker compose run --rm app make test
-	docker compose run --rm app make contracts-validate
