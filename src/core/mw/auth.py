@@ -42,7 +42,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path
         # публичные/health и внутренние эндпоинты доступны без API-ключа
-        if path in ("/healthz", "/readyz", "/metrics") or path.startswith("/api/v1/catalog/") or path.startswith("/internal/"):
+        if (
+            path in ("/healthz", "/readyz", "/metrics", "/docs", "/redoc", "/openapi.json", "/favicon.ico")
+            or path.startswith("/docs/")
+            or path.startswith("/api/v1/catalog/")
+            or path.startswith("/api/v1/auth/")
+            or path.startswith("/internal/")
+        ):
             return await call_next(request)
 
         required = _required_role_for_path(request.method, path)

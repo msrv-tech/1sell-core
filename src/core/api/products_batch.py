@@ -5,7 +5,7 @@ import json
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 
@@ -119,76 +119,13 @@ def products_batch(
     return response_dict
 
 
-app = FastAPI()
+app_router = router
+
+# Публичные эндпоинты аутентификации
 try:
-    from ..mw.auth import AuthMiddleware  # type: ignore
+    from .auth import router as auth_router  # type: ignore
 
-    app.add_middleware(AuthMiddleware)
-    from ..mw.tenant import TenantMiddleware  # type: ignore
-
-    app.add_middleware(TenantMiddleware)
-    from ..mw.ratelimit import RateLimitMiddleware  # type: ignore
-
-    app.add_middleware(RateLimitMiddleware)
-    from ..mw.security import SecurityHeadersMiddleware  # type: ignore
-
-    app.add_middleware(SecurityHeadersMiddleware)
-except Exception:
-    pass
-app.include_router(router, prefix="/api/v1")
-try:
-    # Подключаем и другие batch-роуты, если модуль доступен
-    from .offers_batch import router as offers_router  # type: ignore
-
-    app.include_router(offers_router, prefix="/api/v1")
-    from .prices_batch import router as prices_router  # type: ignore
-
-    app.include_router(prices_router, prefix="/api/v1")
-    from .stocks_batch import router as stocks_router  # type: ignore
-
-    app.include_router(stocks_router, prefix="/api/v1")
-    from .orders_list import router as orders_router  # type: ignore
-
-    app.include_router(orders_router, prefix="/api/v1")
-    from .orders_create import router as orders_create_router  # type: ignore
-
-    app.include_router(orders_create_router, prefix="/api/v1")
-    from .orders_statuses_batch import router as orders_statuses_router  # type: ignore
-
-    app.include_router(orders_statuses_router, prefix="/api/v1")
-    from .orders_export import router as orders_export_router  # type: ignore
-
-    app.include_router(orders_export_router, prefix="/api/v1")
-    from .orders_db_list import router as orders_db_router  # type: ignore
-
-    app.include_router(orders_db_router, prefix="/api/v1")
-    from .health import router as health_router  # type: ignore
-
-    app.include_router(health_router)
-    from .catalog import router as catalog_router  # type: ignore
-
-    app.include_router(catalog_router, prefix="/api/v1")
-    from .products_list import router as products_router  # type: ignore
-
-    app.include_router(products_router, prefix="/api/v1")
-    from .internal_api_keys import router as internal_keys_router  # type: ignore
-
-    app.include_router(internal_keys_router)
-    from .webhooks import router as webhooks_router  # type: ignore
-
-    app.include_router(webhooks_router)
-except Exception:
-    # Безопасно игнорируем, если модуль ещё не готов
-    pass
-
-# Подключаем админ-роутер отдельно, чтобы не зависеть от ошибок других импортов
-try:
-    from ..admin import router as admin_router  # type: ignore
-
-    app.include_router(admin_router)
-    from .metrics_push import router as metrics_push_router  # type: ignore
-
-    app.include_router(metrics_push_router)
+    app.include_router(auth_router, prefix="/api/v1")
 except Exception:
     pass
 

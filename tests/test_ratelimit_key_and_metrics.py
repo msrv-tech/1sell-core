@@ -1,9 +1,9 @@
 from fastapi.testclient import TestClient
 
-from src.core.api.products_batch import app
+from src.core.app import create_app
 
 
-client = TestClient(app)
+client = TestClient(create_app())
 
 
 def test_key_specific_limit_and_metrics(monkeypatch):

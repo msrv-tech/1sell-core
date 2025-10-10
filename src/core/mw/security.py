@@ -12,8 +12,21 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        # CSP без запрета inline-стилей, чтобы не ломать простой HTML админки
-        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        # CSP: по-умолчанию строгая политика
+        csp = "default-src 'self'; frame-ancestors 'none'"
+        # Для Swagger UI на /docs разрешаем CDN jsdelivr и inline-стили
+        path = request.url.path
+        if path.startswith("/docs"):
+            csp = (
+                "default-src 'self'; "
+                "img-src 'self' data:; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; "
+                "font-src 'self' data:; "
+                "connect-src 'self' data:; "
+                "frame-ancestors 'none'"
+            )
+        response.headers.setdefault("Content-Security-Policy", csp)
         # HSTS (для HTTPS-трафика за обратным прокси; можно выключить в dev)
         if request.url.scheme in ("https",) or request.headers.get("X-Forwarded-Proto") == "https":
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")

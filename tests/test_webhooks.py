@@ -4,10 +4,10 @@ import json
 
 from fastapi.testclient import TestClient
 
-from src.core.api.products_batch import app
+from src.core.app import create_app
 
 
-client = TestClient(app)
+client = TestClient(create_app())
 
 
 def sign(body: bytes, secret: str) -> str:

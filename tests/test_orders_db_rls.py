@@ -2,12 +2,12 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
-from src.core.api.products_batch import app
+from src.core.app import create_app
 from src.core.db import session_scope
 from sqlalchemy import MetaData, Table
 
 
-client = TestClient(app)
+client = TestClient(create_app())
 
 
 def iso(dt: datetime) -> str:

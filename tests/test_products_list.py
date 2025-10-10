@@ -4,11 +4,11 @@ from datetime import datetime, timezone, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from src.core.api.products_batch import app
+from src.core.app import create_app
 
 
 RUN_DB = os.getenv("RUN_DB_TESTS") == "1"
-client = TestClient(app)
+client = TestClient(create_app())
 
 
 def iso(dt: datetime) -> str:

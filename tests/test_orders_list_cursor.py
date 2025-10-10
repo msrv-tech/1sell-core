@@ -2,11 +2,11 @@ from datetime import datetime, timezone, timedelta
 
 from fastapi.testclient import TestClient
 
-from src.core.api.products_batch import app
+from src.core.app import create_app
 from src.core.api.orders_list import _set_orders_for_tests
 
 
-client = TestClient(app)
+client = TestClient(create_app())
 
 
 def iso(dt: datetime) -> str:

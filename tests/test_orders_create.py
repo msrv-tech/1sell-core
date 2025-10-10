@@ -4,14 +4,14 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from src.core.api.products_batch import app
+from src.core.app import create_app
 from src.core.db import session_scope
 from sqlalchemy import MetaData, Table
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 
 RUN_DB = os.getenv("RUN_DB_TESTS") == "1"
-client = TestClient(app)
+client = TestClient(create_app())
 
 
 @pytest.mark.skipif(not RUN_DB, reason="DB tests are optional")
