@@ -13,8 +13,8 @@ class ApiKeysRepository:
         rows = self.session.execute(select(self._table)).mappings().all()
         return [dict(r) for r in rows]
 
-    def create(self, key: str, role: str) -> None:
-        self.session.execute(self._table.insert().values(key=key, role=role))
+    def create(self, key: str, role: str, tenant_id: str | None = None) -> None:
+        self.session.execute(self._table.insert().values(key=key, role=role, tenant_id=tenant_id))
 
     def set_enabled(self, key: str, enabled: bool) -> int:
         res = self.session.execute(update(self._table).where(self._table.c.key == key).values(enabled=enabled))

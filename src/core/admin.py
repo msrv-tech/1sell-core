@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .db import session_scope
 from .repositories.api_keys import ApiKeysRepository
+from .repositories.tenants import TenantsRepository
 
 
 router = APIRouter()
@@ -40,19 +41,22 @@ def admin_keys() -> str:
     with session_scope() as s:
         repo = ApiKeysRepository(s)
         keys: List[dict] = repo.list_all()
+        tenants = TenantsRepository(s).list_all()
     rows = "".join(
-        f"<tr><td>{k['key']}</td><td>{k['role']}</td><td>{'yes' if k['enabled'] else 'no'}</td>"
+        f"<tr><td>{k['key']}</td><td>{k['role']}</td><td>{k.get('tenant_id') or ''}</td><td>{'yes' if k['enabled'] else 'no'}</td>"
         f"<td><form method='post' action='/admin/keys/disable'><input type='hidden' name='key' value='{k['key']}'/>"
         f"<button {'disabled' if not k['enabled'] else ''}>Disable</button></form></td></tr>"
         for k in keys
     )
+    tenant_options = "".join(f"<option value='{t['id']}'>{t['id']}</option>" for t in tenants)
     return (
         "<!doctype html><html><head><meta charset='utf-8'><title>API Keys</title></head><body>"
         "<h1>API Keys</h1>"
         "<form method='post' action='/admin/keys/create'>"
         "Role: <select name='role'><option>read</option><option>write</option><option>readwrite</option></select>"
+        " Tenant: <select name='tenant_id'><option value=''>-</option>" + tenant_options + "</select>"
         "<button>Create</button></form>"
-        "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Key</th><th>Role</th><th>Enabled</th><th>Actions</th></tr></thead>"
+        "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Key</th><th>Role</th><th>Tenant</th><th>Enabled</th><th>Actions</th></tr></thead>"
         f"<tbody>{rows}</tbody></table>"
         "<p><a href='/admin'>Back</a></p>"
         "</body></html>"
@@ -60,11 +64,11 @@ def admin_keys() -> str:
 
 
 @router.post("/admin/keys/create")
-def admin_keys_create(role: str = Form(...)):
+def admin_keys_create(role: str = Form(...), tenant_id: str = Form(default="")):
     key = secrets.token_urlsafe(24)
     with session_scope() as s:
         repo = ApiKeysRepository(s)
-        repo.create(key, role)
+        repo.create(key, role, tenant_id or None)
         s.commit()
     return RedirectResponse(url="/admin/keys", status_code=303)
 
@@ -79,17 +83,19 @@ def admin_keys_disable(key: str = Form(...)):
 
 
 @router.get("/admin/audit", response_class=HTMLResponse)
-def admin_audit() -> str:
+def admin_audit() -> HTMLResponse:
     from sqlalchemy import MetaData, Table, select
 
     with session_scope() as s:
         t = Table("audit_logs", MetaData(), autoload_with=s.bind)
         rows = s.execute(select(t).order_by(t.c.created_at.desc()).limit(50)).mappings().all()
+    def safe(v):
+        return "" if v is None else str(v)
     body_rows = "".join(
-        f"<tr><td>{r['created_at']}</td><td>{r['level']}</td><td>{r['status']}</td><td>{r['path']}</td><td>{r['trace_id'] or ''}</td></tr>"
+        f"<tr><td>{safe(r['created_at'])}</td><td>{safe(r['level'])}</td><td>{safe(r['status'])}</td><td>{safe(r['path'])}</td><td>{safe(r['trace_id'])}</td></tr>"
         for r in rows
     )
-    return (
+    html = (
         "<!doctype html><html><head><meta charset='utf-8'><title>Audit Logs</title></head><body>"
         "<h1>Audit Logs</h1>"
         "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Time</th><th>Level</th><th>Status</th><th>Path</th><th>Trace</th></tr></thead>"
@@ -97,5 +103,32 @@ def admin_audit() -> str:
         "<p><a href='/admin'>Back</a></p>"
         "</body></html>"
     )
+    return HTMLResponse(content=html)
+
+
+@router.get("/admin/tenants", response_class=HTMLResponse)
+def admin_tenants() -> str:
+    with session_scope() as s:
+        tenants = TenantsRepository(s).list_all()
+    rows = "".join(
+        f"<tr><td>{t['id']}</td><td>{t['name']}</td><td>{'yes' if t['enabled'] else 'no'}</td></tr>" for t in tenants
+    )
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Tenants</title></head><body>"
+        "<h1>Tenants</h1>"
+        "<form method='post' action='/admin/tenants/create'>ID: <input name='id'/> Name: <input name='name'/> <button>Create</button></form>"
+        "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>ID</th><th>Name</th><th>Enabled</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+        "<p><a href='/admin'>Back</a></p>"
+        "</body></html>"
+    )
+
+
+@router.post("/admin/tenants/create")
+def admin_tenants_create(id: str = Form(...), name: str = Form(...)):
+    with session_scope() as s:
+        TenantsRepository(s).create(id, name)
+        s.commit()
+    return RedirectResponse(url="/admin/tenants", status_code=303)
 
 
