@@ -8,7 +8,7 @@ from typing import Optional
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Header, Request
 from pydantic import BaseModel, EmailStr
 
 from ..db import session_scope
@@ -16,6 +16,8 @@ from ..repositories.users import UsersRepository
 from ..repositories.email_verifications import EmailVerificationsRepository
 from .health import Counter, _registry  # reuse prometheus registry
 from ..repositories.user_sessions import UserSessionsRepository
+from ..repositories.email_outbox import EmailOutboxRepository
+from ..services.email_templates import render_signup_verification
 
 
 router = APIRouter()
@@ -42,23 +44,49 @@ class ConfirmRequest(BaseModel):
 
 
 @router.post("/auth/signup")
-def signup(req: SignupRequest):
+def signup(
+    req: SignupRequest,
+    request: Request,
+    accept_language: str | None = Header(default=None, alias="Accept-Language"),
+):
     with session_scope() as s:
         users = UsersRepository(s)
         existing = users.get_by_email(str(req.email))
         ver_repo = EmailVerificationsRepository(s)
         if existing:
-            # Идемпотентность: если пользователь уже существует, при EXPOSE_CONFIRM_CODE выдаём новый код
+            # Всегда генерируем новый код и письмо в outbox (идемпотентность на уровне последнего письма)
+            code = hashlib.sha1((str(req.email) + str(datetime.now().timestamp())).encode("utf-8")).hexdigest()[:6]
+            ver_repo.create(int(existing["id"]), code, datetime.now(timezone.utc) + timedelta(minutes=30))
+            # локаль
+            hdr = (accept_language or request.headers.get("accept-language") or "").lower()
+            if "ru" in hdr:
+                loc = "ru"
+            elif "en" in hdr:
+                loc = "en"
+            else:
+                loc = accept_language or request.headers.get("accept-language") or "en"
+            tpl = render_signup_verification(loc, code)
+            EmailOutboxRepository(s).enqueue(
+                str(req.email), tpl["subject"], tpl["body"], loc, "signup_verification", {"code": code}
+            )
+            s.commit()
             if os.getenv("EXPOSE_CONFIRM_CODE") == "1":
-                code = hashlib.sha1((str(req.email) + str(datetime.now().timestamp())).encode("utf-8")).hexdigest()[:6]
-                ver_repo.create(int(existing["id"]), code, datetime.now(timezone.utc) + timedelta(minutes=30))
-                s.commit()
                 return {"status": "ok", "code": code}
             return {"status": "ok"}
         uid = users.create(str(req.email), _hash_password(req.password))
         # создаём верификацию
         code = hashlib.sha1((str(req.email) + str(datetime.now().timestamp())).encode("utf-8")).hexdigest()[:6]
         ver_repo.create(uid, code, datetime.now(timezone.utc) + timedelta(minutes=30))
+        # письмо в исходящие
+        hdr = (accept_language or request.headers.get("accept-language") or "").lower()
+        if "ru" in hdr:
+            loc = "ru"
+        elif "en" in hdr:
+            loc = "en"
+        else:
+            loc = accept_language or request.headers.get("accept-language") or "en"
+        tpl = render_signup_verification(loc, code)
+        EmailOutboxRepository(s).enqueue(str(req.email), tpl["subject"], tpl["body"], loc, "signup_verification", {"code": code})
         s.commit()
         _signup_total.inc()
         # в реальности тут отправили бы письмо; для тестов вернём code, если включено
