@@ -183,6 +183,9 @@ try:
     from ..admin import router as admin_router  # type: ignore
 
     app.include_router(admin_router)
+    from .metrics_push import router as metrics_push_router  # type: ignore
+
+    app.include_router(metrics_push_router)
 except Exception:
     pass
 
