@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 from hashlib import sha256
+from typing import Dict
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
@@ -18,9 +19,30 @@ def _verify(signature: str, body_bytes: bytes, secret: str) -> bool:
     return hmac.compare_digest(mac, signature)
 
 
-@router.post("/orders.status_changed")
-async def orders_status_changed(request: Request, x_signature: str = Header(alias="X-Signature")):
-    secret = os.getenv("WEBHOOK_SECRET", "dev-secret")
+def _load_channel_secrets() -> Dict[str, str]:
+    # формат: WEBHOOK_SECRETS="orders.status_changed:sec1,prices.updated:sec2"
+    raw = os.getenv("WEBHOOK_SECRETS", "")
+    result: Dict[str, str] = {}
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if ":" not in part:
+            # игнорируем некорректные элементы
+            continue
+        channel, secret = part.split(":", 1)
+        result[channel.strip()] = secret.strip()
+    return result
+
+
+def _resolve_secret(channel: str) -> str:
+    # Сначала канал-специфичный секрет, затем общий WEBHOOK_SECRET, затем dev дефолт
+    mapping = _load_channel_secrets()
+    return mapping.get(channel) or os.getenv("WEBHOOK_SECRET", "dev-secret")
+
+
+async def _handle_channel(request: Request, channel: str, x_signature: str) -> dict:
+    secret = _resolve_secret(channel)
     body = await request.body()
     if not _verify(x_signature or "", body, secret):
         raise HTTPException(status_code=401, detail="invalid_signature")
@@ -35,8 +57,19 @@ async def orders_status_changed(request: Request, x_signature: str = Header(alia
 
         md = MetaData()
         t = Table("incoming_events", md, autoload_with=s.bind)
-        s.execute(t.insert().values(event_type="orders.status_changed", payload=data))
+        s.execute(t.insert().values(event_type=channel, payload=data))
         s.commit()
     return {"ok": True}
+
+
+@router.post("/orders.status_changed")
+async def orders_status_changed(request: Request, x_signature: str = Header(alias="X-Signature")):
+    return await _handle_channel(request, "orders.status_changed", x_signature)
+
+
+@router.post("/{channel}")
+async def webhooks_channel(channel: str, request: Request, x_signature: str = Header(alias="X-Signature")):
+    # Общий обработчик для любых каналов
+    return await _handle_channel(request, channel, x_signature)
 
 

@@ -32,6 +32,7 @@ def admin_index() -> str:
         "<li><a href='/healthz'>/healthz</a></li>"
         "<li><a href='/readyz'>/readyz</a></li>"
         "<li><a href='/admin/keys'>API Keys</a></li>"
+        "<li><a href='/admin/webhooks'>Webhooks</a></li>"
         "<li><a href='/admin/audit'>Audit Logs</a></li>"
         "</ul>"
         "</body></html>"
@@ -184,6 +185,44 @@ def admin_audit(
         "</body></html>"
     )
     return HTMLResponse(content=html)
+
+
+@router.get("/admin/webhooks", response_class=HTMLResponse)
+def admin_webhooks(channel: str | None = None, payload: str | None = None) -> str:
+    # Простая страница отладки: показывает текущие секреты (замаскировано) и позволяет сгенерировать подпись
+    import os
+    from hashlib import sha256
+    import hmac
+    from .api.webhooks import _load_channel_secrets
+
+    secrets_map = _load_channel_secrets()
+    # Добавляем общий секрет как fallback
+    common_secret = os.getenv("WEBHOOK_SECRET", "dev-secret")
+    html_rows = "".join(
+        f"<tr><td>{c}</td><td>{s[:2]}***</td></tr>" for c, s in secrets_map.items()
+    ) or "<tr><td colspan='2'>(none)</td></tr>"
+
+    signature = ""
+    if channel and payload is not None:
+        secret = secrets_map.get(channel) or common_secret
+        signature = hmac.new(secret.encode("utf-8"), msg=payload.encode("utf-8"), digestmod=sha256).hexdigest()
+
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Webhooks Debug</title></head><body>"
+        "<h1>Webhooks Debug</h1>"
+        "<h2>Configured Secrets</h2>"
+        "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Channel</th><th>Secret</th></tr></thead>"
+        f"<tbody>{html_rows}</tbody></table>"
+        "<h2>Sign payload</h2>"
+        "<form method='get' action='/admin/webhooks'>"
+        "Channel: <input name='channel' value='" + (channel or "") + "'/> "
+        "Payload: <input name='payload' value='" + (payload or "") + "' size='60'/> "
+        "<button>Sign</button>"
+        "</form>"
+        f"<p>Signature: <code>{signature}</code></p>"
+        "<p><a href='/admin'>Back</a></p>"
+        "</body></html>"
+    )
 
 
 @router.get("/admin/audit/report", response_class=HTMLResponse)
