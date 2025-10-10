@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-047
-  title: Multitenancy: отчёты и лимиты на тенанта
-  task_ref: PLAN-CORE-047
+  id: PLAN-CORE-053
+  title: Регистрация по email: API и подтверждение
+  task_ref: PLAN-CORE-053
   depends_on: []
   produces: []
   acceptance: []
@@ -14,9 +14,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-048
-  title: Admin portal: отчёты и фильтры по audit
-  task_ref: PLAN-CORE-048
+  id: PLAN-CORE-054
+  title: OAuth2 Google: вход/регистрация
+  task_ref: PLAN-CORE-054
   depends_on: []
   produces: []
   acceptance: []
@@ -24,9 +24,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-049
-  title: Webhooks: подпись каналов и отладка
-  task_ref: PLAN-CORE-049
+  id: PLAN-CORE-055
+  title: OAuth2 VK: вход/регистрация
+  task_ref: PLAN-CORE-055
   depends_on: []
   produces: []
   acceptance: []
@@ -34,9 +34,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-050
-  title: Экспорт заказов — фоновые джобы и уведомления
-  task_ref: PLAN-CORE-050
+  id: PLAN-CORE-056
+  title: Сессии/токены: refresh/expire, logout
+  task_ref: PLAN-CORE-056
   depends_on: []
   produces: []
   acceptance: []
@@ -44,9 +44,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-051
-  title: Rate limit per-tenant hardened
-  task_ref: PLAN-CORE-051
+  id: PLAN-CORE-057
+  title: Email templates и локализация писем
+  task_ref: PLAN-CORE-057
   depends_on: []
   produces: []
   acceptance: []
@@ -54,9 +54,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-052
-  title: Security headers + HTTP hardening
-  task_ref: PLAN-CORE-052
+  id: PLAN-CORE-058
+  title: Password reset flow
+  task_ref: PLAN-CORE-058
   depends_on: []
   produces: []
   acceptance: []
