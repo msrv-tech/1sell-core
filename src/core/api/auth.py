@@ -5,13 +5,17 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, EmailStr
 
 from ..db import session_scope
 from ..repositories.users import UsersRepository
 from ..repositories.email_verifications import EmailVerificationsRepository
 from .health import Counter, _registry  # reuse prometheus registry
+from ..repositories.user_sessions import UserSessionsRepository
 
 
 router = APIRouter()
@@ -19,6 +23,7 @@ router = APIRouter()
 
 _signup_total = Counter("auth_signup_total", "Total signups", registry=_registry)
 _confirm_total = Counter("auth_confirm_total", "Total confirmations", registry=_registry)
+_token_issued_total = Counter("auth_token_issued_total", "Total auth tokens issued", registry=_registry)
 
 
 def _hash_password(pw: str) -> str:
@@ -78,5 +83,55 @@ def confirm(req: ConfirmRequest):
         s.commit()
         _confirm_total.inc()
         return {"status": "confirmed"}
+
+
+class TokenRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+@router.post("/auth/token")
+def token(req: TokenRequest):
+    with session_scope() as s:
+        users = UsersRepository(s)
+        u = users.get_by_email(str(req.email))
+        if not u or _hash_password(req.password) != u.get("password_hash"):
+            raise HTTPException(status_code=401, detail="invalid_credentials")
+        # access/refresh
+        access = secrets.token_urlsafe(24)
+        refresh = secrets.token_urlsafe(32)
+        expires = datetime.now(timezone.utc) + timedelta(days=30)
+        UserSessionsRepository(s).create(int(u["id"]), refresh, expires)
+        s.commit()
+        _token_issued_total.inc()
+        return {"access_token": access, "token_type": "bearer", "refresh_token": refresh}
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+@router.post("/auth/token/refresh")
+def token_refresh(req: RefreshRequest):
+    with session_scope() as s:
+        repo = UserSessionsRepository(s)
+        rec = repo.get_valid(req.refresh_token)
+        if not rec:
+            raise HTTPException(status_code=401, detail="invalid_refresh")
+        # rotate refresh
+        repo.revoke(req.refresh_token)
+        new_refresh = secrets.token_urlsafe(32)
+        repo.create(int(rec["user_id"]), new_refresh, datetime.now(timezone.utc) + timedelta(days=30))
+        s.commit()
+        return {"access_token": secrets.token_urlsafe(24), "token_type": "bearer", "refresh_token": new_refresh}
+
+
+@router.post("/auth/logout")
+def logout(req: RefreshRequest):
+    with session_scope() as s:
+        repo = UserSessionsRepository(s)
+        repo.revoke(req.refresh_token)
+        s.commit()
+        return {"status": "ok"}
 
 
