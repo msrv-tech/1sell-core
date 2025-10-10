@@ -56,32 +56,12 @@ def pick_next(steps: List[Dict], state: Dict) -> Dict | None:
             return st
     return None
 
-def write_task_md(step: Dict):
-    TASKS_DIR.mkdir(parents=True, exist_ok=True)
+def get_task_path(step: Dict):
+    """Возвращает путь к задаче, если она уже положена оркестратором.
+    Ничего не создаёт локально.
+    """
     path = TASKS_DIR / f"{step['id']}.md"
-    acceptance = "\n".join(f"- {a}" for a in step.get("acceptance", []))
-    contracts = "\n".join(f"- {c}" for c in step.get("contracts", []))
-    checklist = "\n".join(f"- [ ] {c}" for c in step.get("checklist", []))
-    body = f"""---
-id: {step['id']}
-title: {step.get('title','')}
-repo: repo-a
-type: feature
-priority: P2
-size: S
-contracts:
-{contracts if contracts else "-"}
-acceptance:
-{acceptance if acceptance else "-"}
-produces:
-{chr(10).join(f"- {p}" for p in step.get("produces", [])) if step.get("produces") else "-"}
----
-
-## План выполнения
-{checklist if checklist else "-"}
-"""
-    path.write_text(body, encoding="utf-8")
-    return path
+    return path if path.exists() else None
 
 def main():
     steps = load_steps()
@@ -96,16 +76,19 @@ def main():
         print("Нет доступных шагов: либо всё сделано, либо зависимостей не хватает.")
         sys.exit(0)
 
-    task_path = write_task_md(nxt)
+    task_path = get_task_path(nxt)
     if nxt["id"] not in state["in_progress"]:
         state["in_progress"].append(nxt["id"])
     save_state(state)
 
     print(f"NEXT STEP: {nxt['id']} — {nxt.get('title','')}")
-    print(f"Task file: {task_path}")
+    if task_path:
+        print(f"Task file: {task_path}")
+    else:
+        print("Task file: отсутствует (будет доставлен оркестратором)")
 
     hint = f"""
-Открой {task_path.relative_to(ROOT)} и выполни чеклист.
+Открой файл задачи из docs/tasks/ если он уже есть, либо ориентируйся по шагу {nxt['id']} в docs/plan.md. Задачи в docs/tasks/ доставляет оркестратор.
 Не выходи за рамки acceptance. После правок запусти: make verify
 """
     (ROOT / ".cursor").mkdir(exist_ok=True)
