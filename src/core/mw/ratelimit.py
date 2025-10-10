@@ -49,7 +49,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if path in ("/healthz", "/readyz", "/metrics") or path.startswith("/api/v1/catalog/"):
             return await call_next(request)
 
-        # per-tenant лимиты приоритетнее дефолтных
+        # per-tenant/ключ лимиты приоритетнее дефолтных
         # определяем tenant: сначала из заголовка, затем из контекста
         tenant_id = request.headers.get("X-Tenant-Id")
         if not tenant_id:
@@ -59,8 +59,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 tenant_id = get_tenant_id()
             except Exception:
                 tenant_id = None
+        # определяем api-key из Authorization Bearer
+        api_key = None
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            api_key = auth[7:]
+
         # парсим карту лимитов: TENANT_LIMITS='{"A":{"rps":10,"burst":20}}'
         limits_env = os.getenv("TENANT_LIMITS")
+        key_limits_env = os.getenv("KEY_LIMITS")  # KEY_LIMITS='{"k1":{"rps":5,"burst":10}}'
         if limits_env and tenant_id:
             try:
                 import json
@@ -77,13 +84,34 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         else:
             rps, burst = self.rps, self.burst
 
-        key = f"{tenant_id or 'global'}::{request.url.path}"
+        # Лимит по ключу имеет самый высокий приоритет
+        if key_limits_env and api_key:
+            try:
+                import json
+
+                kl = json.loads(key_limits_env)
+                kcfg = kl.get(api_key)
+                if kcfg:
+                    rps = float(kcfg.get("rps", rps))
+                    burst = int(kcfg.get("burst", burst))
+            except Exception:
+                pass
+
+        # ужесточаем ключ бакета: per-key/tenant без path
+        scope = api_key or (tenant_id or "global")
+        key = f"{scope}"
         bucket = self.buckets.get(key)
         if not bucket or bucket.rps != rps or bucket.capacity != burst:
             # пересоздаём бакет при смене конфигурации
             bucket = TokenBucket(rps, burst)
             self.buckets[key] = bucket
         if not bucket.allow():
+            try:
+                from ..api.health import inc_rate_limit_rejection  # type: ignore
+
+                inc_rate_limit_rejection(tenant_id or "", api_key or "")
+            except Exception:
+                pass
             return JSONResponse(status_code=429, content={"error": {"code": "rate_limited", "message": "too_many_requests"}})
         return await call_next(request)
 

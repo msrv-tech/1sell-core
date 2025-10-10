@@ -32,6 +32,14 @@ _http_request_errors_total = Counter(
     registry=_registry,
 )
 
+# Rate limit rejections per tenant/key
+_rate_limit_rejections_total = Counter(
+    "rate_limit_rejections_total",
+    "Total requests rejected by rate limiter",
+    ["tenant", "key"],
+    registry=_registry,
+)
+
 
 @router.get("/healthz")
 def healthz():
@@ -64,5 +72,9 @@ def track_request(path: str, method: str, status: int) -> None:
 
 def observe_latency(path: str, method: str, seconds: float) -> None:
     _http_request_latency_seconds.labels(path=path, method=method).observe(seconds)
+
+
+def inc_rate_limit_rejection(tenant: str, key: str) -> None:
+    _rate_limit_rejections_total.labels(tenant=tenant, key=key).inc()
 
 
