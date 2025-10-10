@@ -155,10 +155,10 @@ def admin_audit(
         "limit": str(limit),
     }
     prev_link = (
-        f"/admin/audit?" + urlencode({**base_params, "page": page - 1}) if page > 1 else ""
+        "/admin/audit?" + urlencode({**base_params, "page": page - 1}) if page > 1 else ""
     )
     next_link = (
-        f"/admin/audit?" + urlencode({**base_params, "page": page + 1}) if has_next else ""
+        "/admin/audit?" + urlencode({**base_params, "page": page + 1}) if has_next else ""
     )
     export_link = "/admin/audit/export?" + urlencode({**base_params})
 
