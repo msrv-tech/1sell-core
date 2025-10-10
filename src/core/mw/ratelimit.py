@@ -79,8 +79,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         key = f"{tenant_id or 'global'}::{request.url.path}"
         bucket = self.buckets.get(key)
-        if not bucket:
-            bucket = self.buckets.setdefault(key, TokenBucket(rps, burst))
+        if not bucket or bucket.rps != rps or bucket.capacity != burst:
+            # пересоздаём бакет при смене конфигурации
+            bucket = TokenBucket(rps, burst)
+            self.buckets[key] = bucket
         if not bucket.allow():
             return JSONResponse(status_code=429, content={"error": {"code": "rate_limited", "message": "too_many_requests"}})
         return await call_next(request)
