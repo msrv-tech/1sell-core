@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-041
-  title: Multitenancy: RLS/политики и миграции
-  task_ref: TASK-2051
+  id: PLAN-CORE-047
+  title: Multitenancy: отчёты и лимиты на тенанта
+  task_ref: PLAN-CORE-047
   depends_on: []
   produces: []
   acceptance: []
@@ -14,9 +14,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-042
-  title: Admin portal: управление арендаторами и ролями
-  task_ref: TASK-2052
+  id: PLAN-CORE-048
+  title: Admin portal: отчёты и фильтры по audit
+  task_ref: PLAN-CORE-048
   depends_on: []
   produces: []
   acceptance: []
@@ -24,9 +24,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-043
-  title: Backup/restore скрипты для БД (dev/ci)
-  task_ref: TASK-2053
+  id: PLAN-CORE-049
+  title: Webhooks: подпись каналов и отладка
+  task_ref: PLAN-CORE-049
   depends_on: []
   produces: []
   acceptance: []
@@ -34,9 +34,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-044
-  title: Idempotency TTL и cleanup задачи
-  task_ref: TASK-2054
+  id: PLAN-CORE-050
+  title: Экспорт заказов — фоновые джобы и уведомления
+  task_ref: PLAN-CORE-050
   depends_on: []
   produces: []
   acceptance: []
@@ -44,9 +44,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-045
-  title: Metrics: экспорт в Prometheus pushgateway (optional)
-  task_ref: TASK-2055
+  id: PLAN-CORE-051
+  title: Rate limit per-tenant hardened
+  task_ref: PLAN-CORE-051
   depends_on: []
   produces: []
   acceptance: []
@@ -54,9 +54,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-046
-  title: Security review чек‑лист и фиксы
-  task_ref: TASK-2056
+  id: PLAN-CORE-052
+  title: Security headers + HTTP hardening
+  task_ref: PLAN-CORE-052
   depends_on: []
   produces: []
   acceptance: []
