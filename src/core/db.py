@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
+from .mw.tenant import get_tenant_id  # lazy contextvar access
 from typing import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, Session
 
 
@@ -25,6 +26,12 @@ _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, ex
 def session_scope() -> Iterator[Session]:
     session: Session = _SessionLocal()
     try:
+        # Устанавливаем tenant_id для RLS (может быть пустым в фоновых задачах)
+        try:
+            tenant_id = os.getenv("TEST_TENANT_ID") or get_tenant_id()
+        except Exception:
+            tenant_id = os.getenv("TEST_TENANT_ID") or "default"
+        session.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tenant_id})
         yield session
         session.commit()
     except Exception:

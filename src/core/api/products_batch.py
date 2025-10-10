@@ -156,6 +156,9 @@ try:
     from .orders_export import router as orders_export_router  # type: ignore
 
     app.include_router(orders_export_router, prefix="/api/v1")
+    from .orders_db_list import router as orders_db_router  # type: ignore
+
+    app.include_router(orders_db_router, prefix="/api/v1")
     from .health import router as health_router  # type: ignore
 
     app.include_router(health_router)
