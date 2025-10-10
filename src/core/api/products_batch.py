@@ -130,6 +130,9 @@ try:
     from ..mw.tenant import TenantMiddleware  # type: ignore
 
     app.add_middleware(TenantMiddleware)
+    from ..mw.security import SecurityHeadersMiddleware  # type: ignore
+
+    app.add_middleware(SecurityHeadersMiddleware)
 except Exception:
     pass
 app.include_router(router, prefix="/api/v1")
