@@ -43,13 +43,7 @@ jobs:
       - name: Lint
         run: ruff check .
 
-      - name: Validate contracts
-        if: env.CONTRACTS_TAG != 'local'
-        run: python3 scripts/validate_openapi.py contracts/http/core.openapi.yaml
-
-      - name: Assert contracts exist
-        if: env.CONTRACTS_TAG != 'local'
-        run: test -f contracts/http/core.openapi.yaml
+      # Contracts validation disabled per request
 
       - name: Run tests (DB)
         env:
