@@ -3,10 +3,9 @@ from __future__ import annotations
 import hashlib
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional  # noqa: F401 - kept for forward compatibility
 
 import secrets
-from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Header, Request
 from pydantic import BaseModel, EmailStr

@@ -121,12 +121,6 @@ def products_batch(
 
 app_router = router
 
-# Публичные эндпоинты аутентификации
-try:
-    from .auth import router as auth_router  # type: ignore
-
-    app.include_router(auth_router, prefix="/api/v1")
-except Exception:
-    pass
+# router only; auth endpoints are included in app factory
 
 
