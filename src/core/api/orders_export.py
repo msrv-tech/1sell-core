@@ -7,6 +7,10 @@ from fastapi import APIRouter, Query, Response
 
 from .orders_list import _decode_cursor, _encode_cursor, _parse_dt
 from . import orders_list as _ol
+from ..db import session_scope
+from ..repositories.exports import ExportsRepository
+from ..services.inbox_worker import InboxWorker
+from ..services.orders_export_job import handle_orders_export
 
 
 router = APIRouter()
@@ -56,5 +60,40 @@ def export_orders(
         buf.write("\n")
     data = buf.getvalue().encode("utf-8")
     return Response(content=data, media_type="text/csv")
+
+
+@router.post("/orders/export:enqueue")
+def export_orders_enqueue(
+    result_format: str = Query(default="json", pattern="^(json|csv)$"),  # noqa: A002 - FastAPI param name
+    updated_since: Optional[str] = Query(default=None),
+    limit: int = Query(default=1000, ge=1, le=10000),
+):
+    # Создаём запись в exports и ставим джобу в очередь
+    params = {"format": result_format, "updated_since": updated_since, "limit": limit}
+    with session_scope() as s:
+        repo = ExportsRepository(s)
+        export_id = repo.create("orders", result_format, params)
+        s.commit()
+
+    # Для простоты в данном проекте запускаем воркер синхронно один раз, чтобы обработать задачу
+    worker = InboxWorker({"orders_export": handle_orders_export})
+    worker.enqueue("orders_export", {"export_id": export_id, "params": params})
+    worker.run_once()
+
+    return {"export_id": export_id, "status": "queued"}
+
+
+@router.get("/internal/exports/{export_id}")
+def get_export(export_id: int):
+    with session_scope() as s:
+        repo = ExportsRepository(s)
+        rec = repo.get(export_id)
+    if not rec:
+        return Response(status_code=404)
+    if rec.get("status") != "done" or not rec.get("content"):
+        return {"status": rec.get("status")}
+    content = rec["content"]
+    media = "application/json" if rec.get("result_format") == "json" else "text/csv"
+    return Response(content=content.encode("utf-8"), media_type=media)
 
 
