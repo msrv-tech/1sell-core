@@ -109,6 +109,9 @@ def create_app() -> FastAPI:
         from .api.oauth_google import router as oauth_google_router  # type: ignore
 
         app.include_router(oauth_google_router, prefix="/api/v1")
+        from .api.oauth_vk import router as oauth_vk_router  # type: ignore
+
+        app.include_router(oauth_vk_router, prefix="/api/v1")
     except Exception:
         pass
 
