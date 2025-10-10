@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import secrets
-from typing import List
+from typing import List, Optional
+from urllib.parse import urlencode
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .db import session_scope
 from .repositories.api_keys import ApiKeysRepository
@@ -83,8 +85,27 @@ def admin_keys_disable(key: str = Form(...)):
 
 
 @router.get("/admin/audit", response_class=HTMLResponse)
-def admin_audit(level: str | None = None, status: int | None = None, path: str | None = None) -> HTMLResponse:
+def admin_audit(
+    level: Optional[str] = None,
+    status: Optional[int] = None,
+    path: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    page: int = 1,
+    limit: int = 100,
+) -> HTMLResponse:
     from sqlalchemy import MetaData, Table, select
+
+    def _parse_dt(value: str) -> datetime:
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    page = max(1, page)
+    limit = max(1, min(500, limit))
 
     with session_scope() as s:
         t = Table("audit_logs", MetaData(), autoload_with=s.bind)
@@ -95,13 +116,51 @@ def admin_audit(level: str | None = None, status: int | None = None, path: str |
             stmt = stmt.where(t.c.status == status)
         if path:
             stmt = stmt.where(t.c.path.ilike(f"%{path}%"))
-        rows = s.execute(stmt.order_by(t.c.created_at.desc()).limit(200)).mappings().all()
+        if since:
+            try:
+                stmt = stmt.where(t.c.created_at >= _parse_dt(since))
+            except Exception:
+                pass
+        if until:
+            try:
+                stmt = stmt.where(t.c.created_at <= _parse_dt(until))
+            except Exception:
+                pass
+
+        # Выбираем на один больше для определения наличия следующей страницы
+        offset = (page - 1) * limit
+        rows = s.execute(
+            stmt.order_by(t.c.created_at.desc()).offset(offset).limit(limit + 1)
+        ).mappings().all()
+
+    has_next = len(rows) > limit
+    rows = rows[:limit]
+
     def safe(v):
         return "" if v is None else str(v)
+
     body_rows = "".join(
         f"<tr><td>{safe(r['created_at'])}</td><td>{safe(r['level'])}</td><td>{safe(r['status'])}</td><td>{safe(r['path'])}</td><td>{safe(r['trace_id'])}</td></tr>"
         for r in rows
     )
+
+    # Навигация и экспорт
+    base_params = {
+        "level": level or "",
+        "status": "" if status is None else str(status),
+        "path": path or "",
+        "since": since or "",
+        "until": until or "",
+        "limit": str(limit),
+    }
+    prev_link = (
+        f"/admin/audit?" + urlencode({**base_params, "page": page - 1}) if page > 1 else ""
+    )
+    next_link = (
+        f"/admin/audit?" + urlencode({**base_params, "page": page + 1}) if has_next else ""
+    )
+    export_link = "/admin/audit/export?" + urlencode({**base_params})
+
     html = (
         "<!doctype html><html><head><meta charset='utf-8'><title>Audit Logs</title></head><body>"
         "<h1>Audit Logs</h1>"
@@ -109,10 +168,18 @@ def admin_audit(level: str | None = None, status: int | None = None, path: str |
         "Level: <input name='level' value='" + (level or "") + "'/> "
         "Status: <input name='status' value='" + (str(status) if status is not None else "") + "'/> "
         "Path: <input name='path' value='" + (path or "") + "'/> "
-        "<button>Filter</button> <a href='/admin/audit'>Reset</a>"
+        "Since: <input name='since' placeholder='YYYY-MM-DDTHH:MM:SSZ' value='" + (since or "") + "'/> "
+        "Until: <input name='until' placeholder='YYYY-MM-DDTHH:MM:SSZ' value='" + (until or "") + "'/> "
+        "Limit: <input name='limit' size='3' value='" + str(limit) + "'/> "
+        "<button>Filter</button> <a href='/admin/audit'>Reset</a> "
+        f"<a href='{export_link}'>Export CSV</a>"
         "</form>"
         "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Time</th><th>Level</th><th>Status</th><th>Path</th><th>Trace</th></tr></thead>"
         f"<tbody>{body_rows}</tbody></table>"
+        f"<p>Page {page}"
+        + (f" · <a href='{prev_link}'>Prev</a>" if prev_link else "")
+        + (f" · <a href='{next_link}'>Next</a>" if next_link else "")
+        + "</p>"
         "<p><a href='/admin/audit/report'>Report</a> · <a href='/admin'>Back</a></p>"
         "</body></html>"
     )
@@ -136,6 +203,74 @@ def admin_audit_report() -> HTMLResponse:
         "</body></html>"
     )
     return HTMLResponse(content=html)
+
+
+@router.get("/admin/audit/export")
+def admin_audit_export(
+    response: Response,
+    level: Optional[str] = None,
+    status: Optional[int] = None,
+    path: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    limit: int = 1000,
+) -> Response:
+    from sqlalchemy import MetaData, Table, select
+
+    def _parse_dt(value: str) -> datetime:
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    limit = max(1, min(10000, limit))
+
+    with session_scope() as s:
+        t = Table("audit_logs", MetaData(), autoload_with=s.bind)
+        stmt = select(t)
+        if level:
+            stmt = stmt.where(t.c.level == level)
+        if status is not None:
+            stmt = stmt.where(t.c.status == status)
+        if path:
+            stmt = stmt.where(t.c.path.ilike(f"%{path}%"))
+        if since:
+            try:
+                stmt = stmt.where(t.c.created_at >= _parse_dt(since))
+            except Exception:
+                pass
+        if until:
+            try:
+                stmt = stmt.where(t.c.created_at <= _parse_dt(until))
+            except Exception:
+                pass
+        rows = s.execute(
+            stmt.order_by(t.c.created_at.desc()).limit(limit)
+        ).mappings().all()
+
+    # CSV экспорт с простыми колонками
+    lines = ["time,level,status,path,trace_id"]
+    def _csv_safe(v: Optional[str]) -> str:
+        if v is None:
+            return ""
+        s = str(v)
+        return s.replace(",", " ")
+    for r in rows:
+        lines.append(
+            ",".join(
+                [
+                    _csv_safe(r.get("created_at")),
+                    _csv_safe(r.get("level")),
+                    _csv_safe(r.get("status")),
+                    _csv_safe(r.get("path")),
+                    _csv_safe(r.get("trace_id")),
+                ]
+            )
+        )
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    return Response(content=data, media_type="text/csv")
 
 
 @router.get("/admin/tenants", response_class=HTMLResponse)
