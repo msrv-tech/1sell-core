@@ -124,12 +124,12 @@ try:
     from ..mw.auth import AuthMiddleware  # type: ignore
 
     app.add_middleware(AuthMiddleware)
-    from ..mw.ratelimit import RateLimitMiddleware  # type: ignore
-
-    app.add_middleware(RateLimitMiddleware)
     from ..mw.tenant import TenantMiddleware  # type: ignore
 
     app.add_middleware(TenantMiddleware)
+    from ..mw.ratelimit import RateLimitMiddleware  # type: ignore
+
+    app.add_middleware(RateLimitMiddleware)
     from ..mw.security import SecurityHeadersMiddleware  # type: ignore
 
     app.add_middleware(SecurityHeadersMiddleware)

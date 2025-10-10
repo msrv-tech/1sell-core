@@ -49,12 +49,39 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if path in ("/healthz", "/readyz", "/metrics") or path.startswith("/api/v1/catalog/"):
             return await call_next(request)
 
-        # учитываем путь в ключе, чтобы насытить токены на конкретный маршрут
+        # per-tenant лимиты приоритетнее дефолтных
+        # определяем tenant: сначала из заголовка, затем из контекста
+        tenant_id = request.headers.get("X-Tenant-Id")
+        if not tenant_id:
+            try:
+                from .tenant import get_tenant_id  # type: ignore
+
+                tenant_id = get_tenant_id()
+            except Exception:
+                tenant_id = None
+        # парсим карту лимитов: TENANT_LIMITS='{"A":{"rps":10,"burst":20}}'
+        limits_env = os.getenv("TENANT_LIMITS")
+        if limits_env and tenant_id:
+            try:
+                import json
+
+                limits = json.loads(limits_env)
+                cfg = limits.get(tenant_id)
+                if cfg:
+                    rps = float(cfg.get("rps", self.rps))
+                    burst = int(cfg.get("burst", self.burst))
+                else:
+                    rps, burst = self.rps, self.burst
+            except Exception:
+                rps, burst = self.rps, self.burst
+        else:
+            rps, burst = self.rps, self.burst
+
         client_id = request.client.host if request.client else "local"
-        key = f"{client_id}:{request.url.path}"
+        key = f"{tenant_id or 'global'}::{request.url.path}"
         bucket = self.buckets.get(key)
         if not bucket:
-            bucket = self.buckets.setdefault(key, TokenBucket(self.rps, self.burst))
+            bucket = self.buckets.setdefault(key, TokenBucket(rps, burst))
         if not bucket.allow():
             return JSONResponse(status_code=429, content={"error": {"code": "rate_limited", "message": "too_many_requests"}})
         return await call_next(request)
