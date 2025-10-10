@@ -6,7 +6,6 @@ from typing import Dict, Any, List
 from ..db import session_scope
 from ..repositories.exports import ExportsRepository
 from ..api.orders_list import _parse_dt
-from .. import api as _api  # type: ignore
 
 
 def _export_orders_to_format(params: Dict[str, Any]) -> str:
@@ -42,7 +41,7 @@ def _export_orders_to_format(params: Dict[str, Any]) -> str:
     for r in items:
         row = [str(r.get("id", "")), str(r.get("status", "")), str(r.get("channel", "")), str(r.get("updated_at", ""))]
         buf.write(",".join(x.replace(",", " ") for x in row))
-        buf.write("\n")
+    buf.write("\n")
     return buf.getvalue()
 
 

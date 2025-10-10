@@ -22,10 +22,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # Небезопасные методы требуют Origin/Referer → простая защита от CSRF для cookie-based клиентов
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             # Если это не CORS preflight (не наш случай в middleware), проверим наличие Origin/Referer
-            origin = request.headers.get("Origin") or ""
-            referer = request.headers.get("Referer") or ""
-            # В тестах и при прямых API-вызовах без cookies это пропускаем, иначе можно ужесточить политикой
-            # Здесь только подсказка клиентам: сервер ожидает корректный Origin/Referer
+            # Подсказка клиентам: сервер ожидает корректный Origin/Referer
             response.headers.setdefault("Vary", "Origin, Referer")
         return response
 
