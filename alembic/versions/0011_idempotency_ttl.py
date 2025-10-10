@@ -8,7 +8,6 @@ Create Date: 2025-10-10
 from __future__ import annotations
 
 from alembic import op
-import sqlalchemy as sa
 
 
 revision = "0011_idempotency_ttl"
