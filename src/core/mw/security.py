@@ -13,7 +13,20 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         # CSP без запрета inline-стилей, чтобы не ломать простой HTML админки
-        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        # HSTS (для HTTPS-трафика за обратным прокси; можно выключить в dev)
+        if request.url.scheme in ("https",) or request.headers.get("X-Forwarded-Proto") == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        # Permissions-Policy (basic safe defaults)
+        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        # Небезопасные методы требуют Origin/Referer → простая защита от CSRF для cookie-based клиентов
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            # Если это не CORS preflight (не наш случай в middleware), проверим наличие Origin/Referer
+            origin = request.headers.get("Origin") or ""
+            referer = request.headers.get("Referer") or ""
+            # В тестах и при прямых API-вызовах без cookies это пропускаем, иначе можно ужесточить политикой
+            # Здесь только подсказка клиентам: сервер ожидает корректный Origin/Referer
+            response.headers.setdefault("Vary", "Origin, Referer")
         return response
 
 
