@@ -16,7 +16,8 @@ from ..repositories.email_verifications import EmailVerificationsRepository
 from .health import Counter, _registry  # reuse prometheus registry
 from ..repositories.user_sessions import UserSessionsRepository
 from ..repositories.email_outbox import EmailOutboxRepository
-from ..services.email_templates import render_signup_verification
+from ..services.email_templates import render_signup_verification, render_password_reset
+from ..repositories.password_resets import PasswordResetsRepository
 
 
 router = APIRouter()
@@ -158,6 +159,63 @@ def logout(req: RefreshRequest):
     with session_scope() as s:
         repo = UserSessionsRepository(s)
         repo.revoke(req.refresh_token)
+        s.commit()
+        return {"status": "ok"}
+
+
+class ResetStartRequest(BaseModel):
+    email: EmailStr
+
+
+@router.post("/auth/password/reset/start")
+def password_reset_start(
+    req: ResetStartRequest,
+    request: Request,
+    accept_language: str | None = Header(default=None, alias="Accept-Language"),
+):
+    with session_scope() as s:
+        users = UsersRepository(s)
+        u = users.get_by_email(str(req.email))
+        if not u:
+            return {"status": "ok"}
+        code = hashlib.sha1((str(req.email) + str(datetime.now().timestamp())).encode("utf-8")).hexdigest()[:6]
+        PasswordResetsRepository(s).create(int(u["id"]), code, datetime.now(timezone.utc) + timedelta(minutes=30))
+        hdr = (accept_language or request.headers.get("accept-language") or "").lower()
+        if "ru" in hdr:
+            loc = "ru"
+        elif "en" in hdr:
+            loc = "en"
+        else:
+            loc = accept_language or request.headers.get("accept-language") or "en"
+        tpl = render_password_reset(loc, code)
+        EmailOutboxRepository(s).enqueue(str(req.email), tpl["subject"], tpl["body"], loc, "password_reset", {"code": code})
+        s.commit()
+        return {"status": "ok"}
+
+
+class ResetConfirmRequest(BaseModel):
+    email: EmailStr
+    code: str
+    new_password: str
+
+
+@router.post("/auth/password/reset/confirm")
+def password_reset_confirm(req: ResetConfirmRequest):
+    with session_scope() as s:
+        users = UsersRepository(s)
+        u = users.get_by_email(str(req.email))
+        if not u:
+            return {"status": "not_found"}
+        repo = PasswordResetsRepository(s)
+        rec = repo.get_valid(int(u["id"]), req.code)
+        if not rec:
+            return {"status": "invalid"}
+        repo.consume(int(rec["id"]))
+        # save new password
+        from sqlalchemy import MetaData, Table, update
+
+        t = Table("users", MetaData(), autoload_with=s.bind)
+        s.execute(update(t).where(t.c.id == int(u["id"])).values(password_hash=_hash_password(req.new_password)))
         s.commit()
         return {"status": "ok"}
 
