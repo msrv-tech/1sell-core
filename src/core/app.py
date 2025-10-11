@@ -94,6 +94,9 @@ def create_app() -> FastAPI:
         from .api.webhooks import router as webhooks_router  # type: ignore
 
         app.include_router(webhooks_router)
+        from .api.payments_emulator import router as payments_router  # type: ignore
+
+        app.include_router(payments_router)
     except Exception:
         pass
 
