@@ -24,9 +24,7 @@ def seed_orders(tenant: str, ids: list[str]):
             s.execute(t.insert().values(id=oid, status="new", channel="web", updated_at=datetime.now(timezone.utc), tenant_id=tenant))
 
 
-def test_rls_isolation_for_orders_db(monkeypatch):
-    # Включаем источник из БД только для этого теста
-    monkeypatch.setenv("ORDERS_SOURCE", "db")
+def test_rls_isolation_for_orders_db():
     # Заполняем данные для двух арендаторов
     seed_orders("A", ["a1", "a2"])
     seed_orders("B", ["b1"]) 
