@@ -28,6 +28,10 @@ def create_app() -> FastAPI:
         from .api.health import router as health_router  # type: ignore
 
         app.include_router(health_router)
+        # Глобальные обработчики ошибок
+        from .api.errors import register_error_handlers  # type: ignore
+
+        register_error_handlers(app)
     except Exception:
         pass
 

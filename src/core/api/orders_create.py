@@ -36,7 +36,8 @@ def create_order(payload: OrderIn) -> Dict[str, Any]:
         # Проверка существования
         existing = s.execute(t_orders.select().where(t_orders.c.id == payload.id)).first()
         if existing:
-            raise HTTPException(status_code=409, detail="order_exists")
+            # В OAS фронт ожидает объект ошибки с code/message → FastAPI глобальные хендлеры обёрнут
+            raise HTTPException(status_code=409, detail="Order already exists")
 
         s.execute(
             insert(t_orders).values(
