@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import io
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 from ..db import session_scope
 from ..repositories.exports import ExportsRepository

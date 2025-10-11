@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-059
-  title: Поддержка фронта: довести POST /orders и ошибки по OAS
-  task_ref: PLAN-CORE-059
+  id: PLAN-CORE-062
+  title: /orders фильтры для аккаунта (по user/датам/статусу)
+  task_ref: PLAN-CORE-062
   depends_on: []
   produces: []
   acceptance: []
@@ -14,19 +14,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-060
-  title: Эмулятор оплаты: callback статусов + связка заказа
-  task_ref: PLAN-CORE-060
-  depends_on: []
-  produces: []
-  acceptance: []
-```
-
-```yaml
-step:
-  id: PLAN-CORE-061
-  title: Описать все методы Core API в Swagger (OAS)
-  task_ref: PLAN-CORE-061
+  id: PLAN-CORE-063
+  title: Эмулятор оплаты: статусы и уведомления для фронта
+  task_ref: PLAN-CORE-063
   depends_on: []
   produces: []
   acceptance: []

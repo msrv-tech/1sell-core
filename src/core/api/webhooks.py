@@ -5,8 +5,6 @@ import json
 import os
 from hashlib import sha256
 from typing import Dict
-
-import os
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from ..db import session_scope
