@@ -6,29 +6,33 @@ from typing import Dict, Any, List
 from ..db import session_scope
 from ..repositories.exports import ExportsRepository
 from ..api.orders_list import _parse_dt
+from sqlalchemy import MetaData, Table, select
 
 
 def _export_orders_to_format(params: Dict[str, Any]) -> str:
-    # Используем память из orders_list для демо
-    from ..api import orders_list as _ol
-
     updated_since = params.get("updated_since")
     limit = int(params.get("limit", 1000))
     fmt = params.get("format", "json")
 
-    # Фильтрация как в /orders
+    # Читаем напрямую из БД, как и ручка /orders
     since_dt = _parse_dt(updated_since) if updated_since else None
-    items: List[Dict[str, Any]] = []
-    for o in list(_ol._orders_store):
+    md = MetaData()
+    with session_scope() as s:
+        t = Table("orders", md, autoload_with=s.bind)
+        stmt = select(t)
         try:
-            ou = _ol._parse_dt(o["updated_at"])  # type: ignore[index]
+            from ..mw.tenant import get_tenant_id  # type: ignore
+
+            tenant_id = get_tenant_id()
         except Exception:
-            continue
-        if since_dt and not (ou > since_dt):
-            continue
-        items.append(o)
-    items.sort(key=lambda x: _ol._parse_dt(x["updated_at"]))
-    items = items[:limit]
+            tenant_id = "default"
+        if hasattr(t.c, "tenant_id"):
+            stmt = stmt.where(t.c.tenant_id == tenant_id)
+        if since_dt is not None and hasattr(t.c, "updated_at"):
+            stmt = stmt.where(t.c.updated_at > since_dt)
+        if hasattr(t.c, "updated_at"):
+            stmt = stmt.order_by(t.c.updated_at.asc()).limit(limit)
+        items = [dict(r) for r in s.execute(stmt).mappings().all()]
 
     if fmt == "json":
         import json

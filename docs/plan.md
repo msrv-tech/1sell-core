@@ -21,3 +21,13 @@ step:
   produces: []
   acceptance: []
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-061
+  title: Описать все методы Core API в Swagger (OAS)
+  task_ref: PLAN-CORE-061
+  depends_on: []
+  produces: []
+  acceptance: []
+```

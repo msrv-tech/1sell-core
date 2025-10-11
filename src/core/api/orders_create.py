@@ -23,10 +23,25 @@ class OrderIn(BaseModel):
     items: List[OrderItemIn]
 
 
-router = APIRouter()
+router = APIRouter(tags=["orders"])  # security добавляется middleware-ом
 
 
-@router.post("/orders", status_code=201)
+@router.post(
+    "/orders",
+    status_code=201,
+    summary="Create order / Создать заказ",
+    description=(
+        "English: Creates a new order with items. Returns 201 on success, 409 if order exists.\n\n"
+        "Русский: Создаёт новый заказ с позициями. Возвращает 201 при успехе, 409 если заказ уже существует."
+    ),
+    responses={
+        201: {
+            "description": "Created",
+            "content": {"application/json": {"examples": {"ok": {"value": {"id": "o1"}}}}},
+        },
+        409: {"description": "Conflict"},
+    },
+)
 def create_order(payload: OrderIn) -> Dict[str, Any]:
     md = MetaData()
     with session_scope() as s:

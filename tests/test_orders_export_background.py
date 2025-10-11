@@ -3,7 +3,8 @@ from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
-from src.core.api.orders_list import _set_orders_for_tests
+from src.core.db import session_scope
+from sqlalchemy import MetaData, Table
 
 
 client = TestClient(create_app())
@@ -15,11 +16,18 @@ def iso(dt: datetime) -> str:
 
 def seed_orders(n: int = 3):
     now = datetime.now(timezone.utc)
-    orders = [
-        {"id": f"o{i}", "status": "new", "channel": "web", "updated_at": iso(now + timedelta(seconds=i))}
-        for i in range(n)
-    ]
-    _set_orders_for_tests(orders)
+    md = MetaData()
+    with session_scope() as s:
+        t = Table("orders", md, autoload_with=s.bind)
+        ti = Table("order_items", md, autoload_with=s.bind)
+        s.execute(ti.delete().where(ti.c.order_id.like("o%")))
+        s.execute(t.delete().where(t.c.id.like("o%")))
+        for i in range(n):
+            s.execute(
+                t.insert().values(
+                    id=f"o{i}", status="new", channel="web", updated_at=now + timedelta(seconds=i), tenant_id="default"
+                )
+            )
 
 
 def test_export_background_flow():

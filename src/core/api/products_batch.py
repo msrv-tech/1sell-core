@@ -43,7 +43,7 @@ class BatchResult(BaseModel):
     errors: Optional[List[BatchError]] = None
 
 
-router = APIRouter()
+router = APIRouter(tags=["products"], dependencies=[])
 
 
 # Простейшее мультиарендное хранилище и идемпотентность: ключ = tenant_id
@@ -58,7 +58,22 @@ def _hash_body(items: List[Dict[str, Any]]) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-@router.post("/products:batch")
+@router.post(
+    "/products:batch",
+    summary="Batch upsert products / Пакетный апдейт продуктов",
+    description=(
+        "English: Validates and upserts a list of products by external_id. Supports idempotency via Idempotency-Key header.\n\n"
+        "Русский: Валидирует и выполняет upsert списка продуктов по external_id. Поддерживает идемпотентность через заголовок Idempotency-Key."
+    ),
+    responses={
+        200: {
+            "description": "Batch result",
+            "content": {"application/json": {"examples": {"ok": {"value": {"succeeded": 1, "failed": 0}}}}},
+        },
+        409: {"description": "Idempotency conflict"},
+        422: {"description": "Validation error"},
+    },
+)
 def products_batch(
     items: List[Dict[str, Any]],
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),

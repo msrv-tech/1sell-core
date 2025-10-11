@@ -8,11 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Query, Response
 
 
-router = APIRouter()
-
-
-# Простейшее in-memory хранилище заказов для демо и тестов
-_orders_store: List[Dict[str, Any]] = []
+router = APIRouter(tags=["orders"])  # общая безопасность подключена через middleware
 
 
 def _parse_dt(value: str) -> datetime:
@@ -37,7 +33,28 @@ def _decode_cursor(token: str) -> int:
         return 0
 
 
-@router.get("/orders")
+@router.get(
+    "/orders",
+    summary="List orders / Список заказов",
+    description=(
+        "English: Returns a paginated list of orders filtered by status/channel and watermark updated_since.\n\n"
+        "Русский: Возвращает постраничный список заказов с фильтрацией по статусу/каналу и водяным знаком updated_since."
+    ),
+    responses={
+        200: {
+            "description": "List of orders",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "sample": {
+                            "value": [{"id": "o1", "status": "new", "channel": "web", "updated_at": "2025-01-01T00:00:00Z"}]
+                        }
+                    }
+                }
+            },
+        },
+    },
+)
 def list_orders(
     response: Response,
     updated_since: Optional[str] = Query(default=None),
@@ -46,50 +63,53 @@ def list_orders(
     limit: int = Query(default=100, ge=1, le=1000),
     cursor: Optional[str] = Query(default=None),
 ):
-    # Фильтрация по updated_since/status/channel
     since_dt = _parse_dt(updated_since) if updated_since else None
-
-    filtered: List[Dict[str, Any]] = []
-    for o in _orders_store:
-        try:
-            ou = _parse_dt(o["updated_at"])  # type: ignore[index]
-        except Exception:
-            # пропускаем некорректные записи
-            continue
-        if since_dt and not (ou > since_dt):
-            continue
-        if status and o.get("status") != status:
-            continue
-        if channel and o.get("channel") != channel:
-            continue
-        filtered.append(o)
-
-    # Сортировка по updated_at по возрастанию
-    filtered.sort(key=lambda x: _parse_dt(x["updated_at"]))
+    # Читаем из БД с теми же параметрами и пагинацией по offset/cursor
+    from sqlalchemy import MetaData, Table, select
+    from ..db import session_scope
 
     start = _decode_cursor(cursor) if cursor else 0
-    start = max(0, min(start, len(filtered)))
-    page = filtered[start : start + limit]
+    md = MetaData()
+    with session_scope() as s:
+        t = Table("orders", md, autoload_with=s.bind)
+        stmt = select(t)
+        # фильтрация по тенанту (дополнительно к RLS)
+        try:
+            from ..mw.tenant import get_tenant_id  # type: ignore
 
-    # Watermark: updated_at последнего элемента страницы, либо исходный updated_since
-    if page:
-        wm = page[-1]["updated_at"]
-    else:
-        wm = updated_since or ""
-    if wm:
-        response.headers["X-Next-Updated-Since"] = wm
+            tenant_id = get_tenant_id()
+        except Exception:
+            tenant_id = "default"
+        if hasattr(t.c, "tenant_id"):
+            stmt = stmt.where(t.c.tenant_id == tenant_id)
+        if since_dt is not None and hasattr(t.c, "updated_at"):
+            stmt = stmt.where(t.c.updated_at > since_dt)
+        if status is not None and hasattr(t.c, "status"):
+            stmt = stmt.where(t.c.status == status)
+        if channel is not None and hasattr(t.c, "channel"):
+            stmt = stmt.where(t.c.channel == channel)
+        # Заказ по возрастанию updated_at
+        if hasattr(t.c, "updated_at"):
+            stmt = stmt.order_by(t.c.updated_at.asc())
+        # Берём на один больше для определения наличия следующей страницы
+        rows = (
+            s.execute(stmt.offset(max(0, start)).limit(limit + 1)).mappings().all()
+        )
+    has_next = len(rows) > limit
+    page_rows = rows[:limit]
+    result = [dict(r) for r in page_rows]
+    # Заголовки курсора/водяного знака
+    if page_rows and "updated_at" in page_rows[-1]:
+        response.headers["X-Next-Updated-Since"] = (
+            page_rows[-1]["updated_at"].isoformat().replace("+00:00", "Z")
+            if hasattr(page_rows[-1]["updated_at"], "isoformat")
+            else str(page_rows[-1]["updated_at"])
+        )
+    if has_next:
+        response.headers["X-Next-Cursor"] = _encode_cursor(start + len(page_rows))
+    return result
 
-    # Курсор для следующей страницы через заголовок X-Next-Cursor
-    next_pos = start + len(page)
-    if next_pos < len(filtered):
-        response.headers["X-Next-Cursor"] = _encode_cursor(next_pos)
 
-    return page
-
-
-# Вспомогательная функция только для тестов
-def _set_orders_for_tests(orders: List[Dict[str, Any]]) -> None:
-    global _orders_store
-    _orders_store = list(orders)
+# In-memory helper удалён: ручка всегда читает из БД
 
 

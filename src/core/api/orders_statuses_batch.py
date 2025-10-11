@@ -28,10 +28,18 @@ class BatchResult(BaseModel):
     errors: List[BatchError] | None = None
 
 
-router = APIRouter()
+router = APIRouter(tags=["orders"])
 
 
-@router.patch("/orders/statuses:batch")
+@router.patch(
+    "/orders/statuses:batch",
+    summary="Batch update order statuses / Пакетное обновление статусов",
+    description=(
+        "English: Updates statuses of multiple orders. Not-found items are returned in errors.\n\n"
+        "Русский: Обновляет статусы нескольких заказов. Отсутствующие заказы возвращаются в errors."
+    ),
+    responses={200: {"description": "Batch result"}},
+)
 def orders_statuses_batch(items: List[OrderStatusUpdate]) -> Dict[str, Any]:
     md = MetaData()
     succeeded = 0

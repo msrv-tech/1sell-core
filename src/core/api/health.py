@@ -8,7 +8,7 @@ from ..db import session_scope
 from sqlalchemy import text
 
 
-router = APIRouter()
+router = APIRouter(tags=["infra"])  # служебные ручки
 
 
 _registry = CollectorRegistry()
@@ -41,12 +41,20 @@ _rate_limit_rejections_total = Counter(
 )
 
 
-@router.get("/healthz")
+@router.get(
+    "/healthz",
+    summary="Liveness / Проверка живости",
+    responses={200: {"description": "OK"}},
+)
 def healthz():
     return {"status": "ok"}
 
 
-@router.get("/readyz")
+@router.get(
+    "/readyz",
+    summary="Readiness / Готовность",
+    responses={200: {"description": "OK"}},
+)
 def readyz():
     # Проверяем соединение с БД: простой SELECT 1
     try:
@@ -58,7 +66,11 @@ def readyz():
     return {"ready": db}
 
 
-@router.get("/metrics")
+@router.get(
+    "/metrics",
+    summary="Prometheus metrics / Метрики Prometheus",
+    responses={200: {"description": "OK"}},
+)
 def metrics() -> Response:
     data = generate_latest(_registry)
     return Response(content=data, media_type=CONTENT_TYPE_LATEST)

@@ -25,18 +25,20 @@ def seed_orders(tenant: str, ids: list[str]):
 
 
 def test_rls_isolation_for_orders_db(monkeypatch):
+    # Включаем источник из БД только для этого теста
+    monkeypatch.setenv("ORDERS_SOURCE", "db")
     # Заполняем данные для двух арендаторов
     seed_orders("A", ["a1", "a2"])
     seed_orders("B", ["b1"]) 
 
     # Тенант A видит только свои
-    rA = client.get("/api/v1/orders_db", headers={"X-Tenant-Id": "A"})
+    rA = client.get("/api/v1/orders", headers={"X-Tenant-Id": "A"})
     assert rA.status_code == 200
     idsA = {o["id"] for o in rA.json()}
     assert idsA == {"a1", "a2"}
 
     # Тенант B — свои
-    rB = client.get("/api/v1/orders_db", headers={"X-Tenant-Id": "B"})
+    rB = client.get("/api/v1/orders", headers={"X-Tenant-Id": "B"})
     assert rB.status_code == 200
     idsB = {o["id"] for o in rB.json()}
     assert idsB == {"b1"}

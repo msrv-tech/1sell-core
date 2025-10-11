@@ -6,12 +6,14 @@ import os
 from hashlib import sha256
 from typing import Dict
 
+import os
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from ..db import session_scope
 
 
-router = APIRouter(prefix="/internal/webhooks")
+_SHOW_INTERNAL = os.getenv("DOCS_INTERNAL", "0") == "1"
+router = APIRouter(prefix="/internal/webhooks", tags=["webhooks"], include_in_schema=_SHOW_INTERNAL)
 
 
 def _verify(signature: str, body_bytes: bytes, secret: str) -> bool:
@@ -62,12 +64,24 @@ async def _handle_channel(request: Request, channel: str, x_signature: str) -> d
     return {"ok": True}
 
 
-@router.post("/orders.status_changed")
+@router.post(
+    "/orders.status_changed",
+    summary="Webhook: order status changed / Изменение статуса заказа",
+    description=(
+        "English: Verifies HMAC signature (X-Signature) and stores event.\n\n"
+        "Русский: Проверяет HMAC-подпись (X-Signature) и сохраняет событие."
+    ),
+    responses={200: {"description": "OK"}, 401: {"description": "Invalid signature"}, 400: {"description": "Invalid JSON"}},
+)
 async def orders_status_changed(request: Request, x_signature: str = Header(alias="X-Signature")):
     return await _handle_channel(request, "orders.status_changed", x_signature)
 
 
-@router.post("/{channel}")
+@router.post(
+    "/{channel}",
+    summary="Generic webhook / Универсальный вебхук",
+    description="English/Russian: same logic as specific channels; verifies signature and stores event.",
+)
 async def webhooks_channel(channel: str, request: Request, x_signature: str = Header(alias="X-Signature")):
     # Общий обработчик для любых каналов
     return await _handle_channel(request, channel, x_signature)

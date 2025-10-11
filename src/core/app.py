@@ -4,7 +4,17 @@ from fastapi import FastAPI
 
 
 def create_app() -> FastAPI:
-    app = FastAPI()
+    app = FastAPI(
+        title="1sell Platform Core API / Ядро 1sell",
+        description=(
+            "English: Core API for orders, products and integrations."
+            " Optional headers: X-Request-Id, X-Trace-Id."
+            "\n\n"
+            "Русский: Ядро API для заказов, товаров и интеграций."
+            " Необязательные заголовки: X-Request-Id, X-Trace-Id."
+        ),
+        version="0.1.0",
+    )
 
     # Подключаем middleware
     try:

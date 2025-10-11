@@ -5,6 +5,7 @@ from typing import List, Optional
 from urllib.parse import urlencode
 from datetime import datetime, timezone
 
+import os
 from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
@@ -13,7 +14,8 @@ from .repositories.api_keys import ApiKeysRepository
 from .repositories.tenants import TenantsRepository
 
 
-router = APIRouter()
+_SHOW_INTERNAL = os.getenv("DOCS_INTERNAL", "0") == "1"
+router = APIRouter(include_in_schema=_SHOW_INTERNAL)
 
 
 @router.get("/admin", response_class=HTMLResponse)

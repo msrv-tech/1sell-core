@@ -10,10 +10,18 @@ from ..repositories.users import UsersRepository
 from ..repositories.oauth_accounts import OAuthAccountsRepository
 
 
-router = APIRouter(prefix="/auth/vk")
+router = APIRouter(prefix="/auth/vk", tags=["auth"])
 
 
-@router.get("/start")
+@router.get(
+    "/start",
+    summary="OAuth2 VK start / Начало OAuth2 VK",
+    description=(
+        "English: Returns an authorization URL (dev placeholder).\n\n"
+        "Русский: Возвращает ссылку авторизации (заглушка для dev)."
+    ),
+    responses={200: {"description": "OK"}},
+)
 def vk_start() -> dict:
     client_id = os.getenv("VK_CLIENT_ID", "dev-client")
     redirect_uri = os.getenv("VK_REDIRECT_URI", "http://localhost:8000/api/v1/auth/vk/callback")
@@ -29,7 +37,11 @@ def vk_start() -> dict:
     return {"auth_url": url}
 
 
-@router.get("/callback")
+@router.get(
+    "/callback",
+    summary="OAuth2 VK callback / Callback OAuth2 VK",
+    responses={200: {"description": "OK"}, 400: {"description": "Unsupported in tests"}},
+)
 def vk_callback(code: str | None = None) -> dict:
     if code == "dev":
         email = os.getenv("DEV_VK_EMAIL", "devvk@example.com")

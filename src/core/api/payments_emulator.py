@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+import os
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import MetaData, Table, insert, update
@@ -8,7 +9,8 @@ from sqlalchemy import MetaData, Table, insert, update
 from ..db import session_scope
 
 
-router = APIRouter(prefix="/internal/payments_emulator")
+_SHOW_INTERNAL = os.getenv("DOCS_INTERNAL", "0") == "1"
+router = APIRouter(prefix="/internal/payments_emulator", include_in_schema=_SHOW_INTERNAL, tags=["internal"])
 
 
 class CreatePaymentRequest(BaseModel):

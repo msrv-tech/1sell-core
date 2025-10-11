@@ -6,17 +6,25 @@ from typing import Optional
 from fastapi import APIRouter, Query, Response
 
 from .orders_list import _decode_cursor, _encode_cursor, _parse_dt
-from . import orders_list as _ol
 from ..db import session_scope
+from sqlalchemy import MetaData, Table, select
 from ..repositories.exports import ExportsRepository
 from ..services.inbox_worker import InboxWorker
 from ..services.orders_export_job import handle_orders_export
 
 
-router = APIRouter()
+router = APIRouter(tags=["orders"])
 
 
-@router.get("/orders/export")
+@router.get(
+    "/orders/export",
+    summary="Export orders / Экспорт заказов",
+    description=(
+        "English: Returns orders page in JSON or CSV with cursor headers.\n\n"
+        "Русский: Возвращает страницу заказов в JSON или CSV с курсором в заголовках."
+    ),
+    responses={200: {"description": "OK"}},
+)
 def export_orders(
     response: Response,
     format: str = Query(default="json", pattern="^(json|csv)$"),  # noqa: A002 - FastAPI param name
@@ -24,37 +32,42 @@ def export_orders(
     cursor: Optional[str] = Query(default=None),
     updated_since: Optional[str] = Query(default=None),
 ):
-    # фильтрация и сортировка идентичны /orders
+    # фильтрация и сортировка идентичны /orders, но читаем напрямую из БД
     since_dt = _parse_dt(updated_since) if updated_since else None
-    filtered = []
-    # Копируем актуальный срез, чтобы изменения в других тестах не влияли в процессе
-    current = list(_ol._orders_store)
-    for o in current:
-        try:
-            ou = _parse_dt(o["updated_at"])  # type: ignore[index]
-        except Exception:
-            continue
-        if since_dt and not (ou > since_dt):
-            continue
-        filtered.append(o)
-    filtered.sort(key=lambda x: _parse_dt(x["updated_at"]))
-
     start = _decode_cursor(cursor) if cursor else 0
-    start = max(0, min(start, len(filtered)))
-    page = filtered[start : start + limit]
-    next_pos = start + len(page)
-    if next_pos < len(filtered):
-        response.headers["X-Next-Cursor"] = _encode_cursor(next_pos)
 
+    md = MetaData()
+    with session_scope() as s:
+        t = Table("orders", md, autoload_with=s.bind)
+        stmt = select(t)
+        # В рамках запроса попробуем определить текущего арендатора
+        try:
+            from ..mw.tenant import get_tenant_id  # type: ignore
+
+            tenant_id = get_tenant_id()
+        except Exception:
+            tenant_id = "default"
+        if hasattr(t.c, "tenant_id"):
+            stmt = stmt.where(t.c.tenant_id == tenant_id)
+        if since_dt is not None and hasattr(t.c, "updated_at"):
+            stmt = stmt.where(t.c.updated_at > since_dt)
+        if hasattr(t.c, "updated_at"):
+            stmt = stmt.order_by(t.c.updated_at.asc())
+        rows = s.execute(stmt.offset(max(0, start)).limit(limit + 1)).mappings().all()
+
+    has_next = len(rows) > limit
+    page_rows = rows[:limit]
+    if has_next:
+        response.headers["X-Next-Cursor"] = _encode_cursor(start + len(page_rows))
+
+    # Формирование результата
     if format == "json":
         response.media_type = "application/json"
-        return page
+        return [dict(r) for r in page_rows]
 
-    # CSV
     buf = io.StringIO()
-    # простые поля: id,status,channel,updated_at
     buf.write("id,status,channel,updated_at\n")
-    for r in page:
+    for r in page_rows:
         row = [str(r.get("id", "")), str(r.get("status", "")), str(r.get("channel", "")), str(r.get("updated_at", ""))]
         buf.write(",".join(x.replace(",", " ") for x in row))
         buf.write("\n")
@@ -62,7 +75,15 @@ def export_orders(
     return Response(content=data, media_type="text/csv")
 
 
-@router.post("/orders/export:enqueue")
+@router.post(
+    "/orders/export:enqueue",
+    summary="Enqueue export / Поставить экспорт в очередь",
+    description=(
+        "English: Enqueues background export job and returns export_id.\n\n"
+        "Русский: Ставит в очередь фоновый экспорт и возвращает export_id."
+    ),
+    responses={200: {"description": "Queued"}},
+)
 def export_orders_enqueue(
     result_format: str = Query(default="json", pattern="^(json|csv)$"),  # noqa: A002 - FastAPI param name
     updated_since: Optional[str] = Query(default=None),
@@ -83,7 +104,11 @@ def export_orders_enqueue(
     return {"export_id": export_id, "status": "queued"}
 
 
-@router.get("/internal/exports/{export_id}")
+@router.get(
+    "/internal/exports/{export_id}",
+    summary="Download export / Скачать результат экспорта",
+    responses={200: {"description": "Export content"}, 404: {"description": "Not found"}},
+)
 def get_export(export_id: int):
     with session_scope() as s:
         repo = ExportsRepository(s)

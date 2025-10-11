@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Query
 
 
-router = APIRouter()
+router = APIRouter(tags=["catalog"])  # публичные ручки каталога
 
 
 _PRODUCTS = [
@@ -20,7 +20,14 @@ _OFFERS = [
 ]
 
 
-@router.get("/catalog/products")
+@router.get(
+    "/catalog/products",
+    summary="Public catalog products / Публичный каталог товаров",
+    description=(
+        "English: Demo catalog for testing (no auth). Supports filtering by category and full-text query q.\n\n"
+        "Русский: Демонстрационный каталог (без авторизации). Поддерживает фильтр по category и полнотекстовый q."
+    ),
+)
 def list_catalog_products(category: Optional[str] = Query(default=None), q: Optional[str] = Query(default=None)):
     res = _PRODUCTS
     if category:
@@ -31,7 +38,14 @@ def list_catalog_products(category: Optional[str] = Query(default=None), q: Opti
     return res
 
 
-@router.get("/catalog/offers")
+@router.get(
+    "/catalog/offers",
+    summary="Public catalog offers / Публичный каталог предложений",
+    description=(
+        "English: Demo offers list (no auth). Filter by product_id.\n\n"
+        "Русский: Демонстрационный список предложений (без авторизации). Фильтр по product_id."
+    ),
+)
 def list_catalog_offers(product_id: Optional[str] = Query(default=None)):
     res = _OFFERS
     if product_id:

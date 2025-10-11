@@ -9,7 +9,7 @@ from sqlalchemy import MetaData, Table, select
 from ..db import session_scope
 
 
-router = APIRouter()
+router = APIRouter(tags=["products"])  # публичный каталог
 
 
 def _parse_dt(value: str) -> datetime:
@@ -21,7 +21,18 @@ def _parse_dt(value: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-@router.get("/products")
+@router.get(
+    "/products",
+    summary="List products delta / Список продуктов по дельте",
+    description=(
+        "English: Returns products updated after 'updated_since' watermark, with next watermark in X-Next-Updated-Since.\n\n"
+        "Русский: Возвращает продукты, обновлённые после 'updated_since', и водяной знак X-Next-Updated-Since."
+    ),
+    responses={
+        200: {"description": "OK"},
+        422: {"description": "Validation error"},
+    },
+)
 def list_products_delta(
     response: Response,
     updated_since: Optional[str] = Query(default=None),

@@ -32,7 +32,7 @@ class BatchResult(BaseModel):
     errors: Optional[List[BatchError]] = None
 
 
-router = APIRouter()
+router = APIRouter(tags=["stocks"])
 
 _stocks_store: Dict[Tuple[str, str], Dict[str, Any]] = {}
 _idempotency_store: Dict[str, Tuple[str, Dict[str, Any]]] = {}
@@ -44,7 +44,15 @@ def _hash_body(items: List[Dict[str, Any]]) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-@router.post("/stocks:batch")
+@router.post(
+    "/stocks:batch",
+    summary="Batch upsert stocks / Пакетный апдейт остатков",
+    description=(
+        "English: Upserts stock quantities by (warehouse_id, offer_id). Idempotent via Idempotency-Key.\n\n"
+        "Русский: Выполняет upsert остатков по (warehouse_id, offer_id). Идемпотентность через Idempotency-Key."
+    ),
+    responses={200: {"description": "Batch result"}, 409: {"description": "Conflict"}, 422: {"description": "Validation error"}},
+)
 def stocks_batch(
     items: List[Dict[str, Any]],
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
