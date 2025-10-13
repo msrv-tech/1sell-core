@@ -87,9 +87,7 @@ def create_app() -> FastAPI:
         from .api.orders_export import router as orders_export_router  # type: ignore
 
         app.include_router(orders_export_router, prefix="/api/v1")
-        from .api.orders_db_list import router as orders_db_router  # type: ignore
-
-        app.include_router(orders_db_router, prefix="/api/v1")
+        # orders_db удалён
     except Exception:
         pass
 
@@ -107,6 +105,9 @@ def create_app() -> FastAPI:
         from .api.payments_emulator import router as payments_router  # type: ignore
 
         app.include_router(payments_router)
+        from .api.payments_public import router as payments_public_router  # type: ignore
+
+        app.include_router(payments_public_router, prefix="/api/v1")
     except Exception:
         pass
 
