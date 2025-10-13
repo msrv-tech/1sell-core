@@ -38,7 +38,7 @@ def _decode_cursor(token: str) -> int:
     summary="List orders / Список заказов",
     description=(
         "English: Returns a paginated list of orders filtered by status/channel and watermark updated_since.\n\n"
-        "Русский: Возвращает постраничный список заказов с фильтрацией по статусу/каналу и водяным знаком updated_since."
+        "Русский: Возвращает постраничный список заказов с фильтрацией по статусу/каналу/пользователю и датам; поддерживает updated_since."
     ),
     responses={
         200: {
@@ -59,11 +59,16 @@ def list_orders(
     response: Response,
     updated_since: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
+    user_id: Optional[str] = Query(default=None, description="Filter by account user id / Фильтр по пользователю"),
+    date_from: Optional[str] = Query(default=None, description="ISO-8601, inclusive / Нижняя граница даты"),
+    date_to: Optional[str] = Query(default=None, description="ISO-8601, inclusive / Верхняя граница даты"),
     channel: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=1000),
     cursor: Optional[str] = Query(default=None),
 ):
     since_dt = _parse_dt(updated_since) if updated_since else None
+    df_dt = _parse_dt(date_from) if date_from else None
+    dt_dt = _parse_dt(date_to) if date_to else None
     # Читаем из БД с теми же параметрами и пагинацией по offset/cursor
     from sqlalchemy import MetaData, Table, select
     from ..db import session_scope
@@ -88,6 +93,12 @@ def list_orders(
             stmt = stmt.where(t.c.status == status)
         if channel is not None and hasattr(t.c, "channel"):
             stmt = stmt.where(t.c.channel == channel)
+        if user_id is not None and hasattr(t.c, "user_id"):
+            stmt = stmt.where(t.c.user_id == user_id)
+        if df_dt is not None and hasattr(t.c, "updated_at"):
+            stmt = stmt.where(t.c.updated_at >= df_dt)
+        if dt_dt is not None and hasattr(t.c, "updated_at"):
+            stmt = stmt.where(t.c.updated_at <= dt_dt)
         # Заказ по возрастанию updated_at
         if hasattr(t.c, "updated_at"):
             stmt = stmt.order_by(t.c.updated_at.asc())

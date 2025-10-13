@@ -24,9 +24,9 @@ def test_orders_delta_and_header():
         ids = ["t1-o1", "t1-o2", "t1-o3"]
         s.execute(ti.delete().where(ti.c.order_id.in_(ids)))
         s.execute(t.delete().where(t.c.id.in_(ids)))
-        s.execute(t.insert().values(id="t1-o1", status="new", channel="web", updated_at=now - timedelta(minutes=10), tenant_id="T1"))
-        s.execute(t.insert().values(id="t1-o2", status="paid", channel="web", updated_at=now - timedelta(minutes=5), tenant_id="T1"))
-        s.execute(t.insert().values(id="t1-o3", status="paid", channel="mkp", updated_at=now - timedelta(minutes=1), tenant_id="T1"))
+        s.execute(t.insert().values(id="t1-o1", status="new", channel="web", updated_at=now - timedelta(minutes=10), tenant_id="T1", user_id="u1"))
+        s.execute(t.insert().values(id="t1-o2", status="paid", channel="web", updated_at=now - timedelta(minutes=5), tenant_id="T1", user_id="u1"))
+        s.execute(t.insert().values(id="t1-o3", status="paid", channel="mkp", updated_at=now - timedelta(minutes=1), tenant_id="T1", user_id="u2"))
 
     r = client.get("/api/v1/orders", params={"updated_since": iso(now - timedelta(minutes=10))}, headers={"X-Tenant-Id": "T1"})
     assert r.status_code == 200
@@ -60,5 +60,20 @@ def test_orders_filters_and_pagination():
     page1 = r1.json()
     assert len(page1) == 5
     assert all(o["status"] == "paid" for o in page1)
+
+    # Фильтр по user_id и датам
+    r2 = client.get(
+        "/api/v1/orders",
+        params={
+            "user_id": "u1",
+            "date_from": iso(now - timedelta(minutes=6)),
+            "date_to": iso(now + timedelta(minutes=1)),
+            "limit": 50,
+        },
+        headers={"X-Tenant-Id": "T1"},
+    )
+    assert r2.status_code == 200
+    ids = [o["id"] for o in r2.json()]
+    assert ids == ["t1-o2"]
 
 
