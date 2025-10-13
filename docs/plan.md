@@ -21,3 +21,13 @@ step:
   produces: []
   acceptance: []
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-064
+  title: Dev: наполнение демо‑данными + reset для e2e
+  task_ref: PLAN-CORE-064
+  depends_on: []
+  produces: []
+  acceptance: []
+```

@@ -1,4 +1,4 @@
-.PHONY: plan.next verify lint test docker.build docker.verify
+.PHONY: plan.next verify lint test docker.build docker.verify dev.seed
 
 plan.next:
 	docker compose run --rm app python3 scripts/continue_by_plan.py
@@ -20,3 +20,6 @@ docker.build:
 docker.verify: docker.build
 	docker compose run --rm app make lint
 	docker compose run --rm app make test
+
+dev.seed:
+	curl -s -X POST http://localhost:8000/dev/seed -o /dev/null -w '%{http_code}\n'

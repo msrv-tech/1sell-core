@@ -3,7 +3,7 @@ name: CI
 on: [push, pull_request]
 
 env:
-  CONTRACTS_TAG: contracts-v0.1.5
+  CONTRACTS_TAG: contracts-v0.1.6
 
 jobs:
   test:

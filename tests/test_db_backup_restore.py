@@ -13,6 +13,10 @@ def test_backup_and_restore(tmp_path: Path):
         # чистим в порядке внешних ключей
         t_order_items = Table("order_items", md, autoload_with=s.bind)
         s.execute(t_order_items.delete())
+        t_prices = Table("prices", md, autoload_with=s.bind)
+        s.execute(t_prices.delete())
+        t_stocks = Table("stocks", md, autoload_with=s.bind)
+        s.execute(t_stocks.delete())
         t_offers = Table("offers", md, autoload_with=s.bind)
         s.execute(t_offers.delete())
         t_products = Table("products", md, autoload_with=s.bind)
