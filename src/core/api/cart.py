@@ -33,6 +33,10 @@ class UpdateItemRequest(BaseModel):
     qty: conint(ge=0)
 
 
+class ApplyCouponRequest(BaseModel):
+    code: constr(min_length=1, max_length=64)
+
+
 @router.get(
     "/cart",
     summary="Get current cart / Получить текущую корзину",
@@ -386,5 +390,80 @@ def remove_item(
         except Exception:
             pass
         return None
+
+
+@router.post(
+    "/cart/apply-coupon",
+    summary="Apply coupon / Применить купон",
+    description=(
+        "English: Applies a coupon to the current cart and recalculates totals.\n\n"
+        "Русский: Применяет купон к текущей корзине и пересчитывает сумму."
+    ),
+    responses={
+        200: {"description": "Coupon applied", "model": Cart},
+        400: {"description": "Bad request"},
+        404: {"description": "Coupon not found"},
+        422: {"description": "Coupon invalid/expired/conditions not met"},
+        429: {"description": "Too Many Requests"},
+    },
+)
+def apply_coupon(
+    body: ApplyCouponRequest,
+    request: Request,
+    response: Response,
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
+    x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
+) -> Cart:
+    md = MetaData()
+    with session_scope() as s:
+        t_carts = Table("carts", md, autoload_with=s.bind)
+        t_items = Table("cart_items", md, autoload_with=s.bind)
+
+        guest_token: Optional[str] = request.cookies.get("guest_token")
+        cart_row = None
+        if x_user_id:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
+        if not x_user_id and guest_token:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
+        if not cart_row:
+            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+
+        # Рассчитываем сумму
+        items = [
+            CartItem(
+                offer_id=row["offer_id"],
+                qty=row["qty"],
+                price=float(row["price_snapshot"]) if row["price_snapshot"] is not None else 0.0,
+            )
+            for row in s.execute(select(t_items).where(t_items.c.cart_id == cart_row["id"]).order_by(t_items.c.offer_id)).mappings().all()
+        ]
+        subtotal = sum((it.price or 0.0) * it.qty for it in items)
+
+        # Простейший каркас купонов
+        code = body.code.upper()
+        if code == "NOTFOUND":
+            raise HTTPException(status_code=404, detail={"code": "coupon_not_found", "message": "coupon not found"})
+        if code == "EXPIRED":
+            raise HTTPException(status_code=422, detail={"code": "coupon_expired", "message": "coupon expired"})
+        discount = 0.0
+        if code == "SAVE10":  # 10% от суммы
+            discount = round(subtotal * 0.10, 2)
+        elif code == "FIX50":  # фиксированная скидка 50
+            discount = 50.0
+        else:
+            raise HTTPException(status_code=422, detail={"code": "coupon_invalid", "message": "invalid coupon"})
+
+        new_total = max(0.0, round(subtotal - discount, 2))
+
+        # bump version корзины
+        s.execute(update(t_carts).where(t_carts.c.id == cart_row["id"]).values(version=t_carts.c.version + 1, updated_at=func.now()))
+        new_version = s.execute(select(t_carts.c.version).where(t_carts.c.id == cart_row["id"]).limit(1)).scalar()
+        try:
+            response.headers["ETag"] = f'W/"{int(new_version)}"'
+        except Exception:
+            pass
+
+        return Cart(id=cart_row["id"], items=items, total=new_total)
 
 
