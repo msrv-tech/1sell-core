@@ -6,7 +6,7 @@ services:
     volumes:
       - .:/app
     environment:
-      - CONTRACTS_TAG=contracts-v0.1.6
+      - CONTRACTS_TAG=local
       - DB_HOST=pg
       - DB_PORT=5432
       - DB_NAME=${DB_NAME}
