@@ -1,0 +1,390 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Header, HTTPException, Path, Query, status, Response, Request
+from pydantic import BaseModel, Field, conint, constr
+from typing import List, Optional
+from uuid import uuid4
+from sqlalchemy import MetaData, Table, select, func, update, delete
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from src.core.db import session_scope
+
+
+router = APIRouter(tags=["Cart"], responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+
+
+class CartItem(BaseModel):
+    offer_id: constr(min_length=1, max_length=128)
+    qty: conint(ge=1)
+    price: Optional[float] = Field(default=None, description="Snapshot price at the time of adding")
+
+
+class Cart(BaseModel):
+    id: str
+    items: List[CartItem]
+    total: float
+
+
+class AddItemRequest(BaseModel):
+    offer_id: constr(min_length=1, max_length=128)
+    qty: conint(ge=1)
+
+
+class UpdateItemRequest(BaseModel):
+    qty: conint(ge=0)
+
+
+@router.get(
+    "/cart",
+    summary="Get current cart / Получить текущую корзину",
+    description=(
+        "English: Returns current cart for user or guest (by cookie).\n\n"
+        "Русский: Возвращает текущую корзину пользователя или гостя (по cookie)."
+    ),
+    responses={
+        200: {"description": "Cart returned", "model": Cart},
+        400: {"description": "Bad request"},
+        429: {"description": "Too Many Requests"},
+    },
+)
+def get_cart(
+    request: Request,
+    response: Response,
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
+    x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
+) -> Cart:
+    md = MetaData()
+    with session_scope() as s:
+        t_carts = Table("carts", md, autoload_with=s.bind)
+        t_items = Table("cart_items", md, autoload_with=s.bind)
+
+        # Определяем ключ поиска: user_id или guest_token из cookie
+        guest_token: Optional[str] = request.cookies.get("guest_token")
+
+        cart_row = None
+        if x_user_id:
+            cart_row = s.execute(
+                select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)
+            ).mappings().first()
+        if not x_user_id:
+            if not guest_token:
+                guest_token = uuid4().hex
+                response.set_cookie(
+                    key="guest_token",
+                    value=guest_token,
+                    httponly=True,
+                    samesite="lax",
+                )
+            cart_row = s.execute(
+                select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)
+            ).mappings().first()
+
+        # Создаём корзину при отсутствии
+        if not cart_row:
+            new_id = f"cart-{uuid4().hex}"
+            insert_values = {
+                "id": new_id,
+                "user_id": x_user_id,
+                "guest_token": None if x_user_id else guest_token,
+            }
+            s.execute(t_carts.insert().values(**insert_values))
+            cart_row = s.execute(select(t_carts).where(t_carts.c.id == new_id)).mappings().first()
+
+        # Загружаем позиции
+        items = [
+            CartItem(
+                offer_id=row["offer_id"],
+                qty=row["qty"],
+                price=float(row["price_snapshot"]) if row["price_snapshot"] is not None else None,
+            )
+            for row in s.execute(select(t_items).where(t_items.c.cart_id == cart_row["id"]).order_by(t_items.c.offer_id)).mappings().all()
+        ]
+        total = sum((it.price or 0.0) * it.qty for it in items)
+        try:
+            response.headers["ETag"] = f'W/"{int(cart_row["version"]) }"'
+        except Exception:
+            pass
+        return Cart(id=cart_row["id"], items=items, total=round(total, 2))
+
+
+@router.post(
+    "/cart/items",
+    status_code=201,
+    summary="Add or update item / Добавить или обновить позицию",
+    description=(
+        "English: Adds item to cart or updates qty if exists (idempotent by offer_id).\n\n"
+        "Русский: Добавляет позицию в корзину или обновляет количество, если уже есть (идемпотентно по offer_id)."
+    ),
+    responses={
+        201: {"description": "Item added/updated", "model": Cart},
+        400: {"description": "Bad request"},
+        409: {"description": "Conflict"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too Many Requests"},
+    },
+)
+def add_item(
+    request: Request,
+    response: Response,
+    body: AddItemRequest,
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
+    x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
+) -> Cart:
+    md = MetaData()
+    with session_scope() as s:
+        t_carts = Table("carts", md, autoload_with=s.bind)
+        t_items = Table("cart_items", md, autoload_with=s.bind)
+        t_offers = Table("offers", md, autoload_with=s.bind)
+        t_prices = Table("prices", md, autoload_with=s.bind)
+        t_stocks = Table("stocks", md, autoload_with=s.bind)
+
+        # validate offer exists
+        exists = s.execute(select(func.count()).select_from(t_offers).where(t_offers.c.id == body.offer_id)).scalar()
+        if not exists:
+            raise HTTPException(status_code=422, detail={"code": "offer_not_found", "message": "offer_id not found"})
+
+        # locate or create cart
+        guest_token: Optional[str] = request.cookies.get("guest_token")
+        cart_row = None
+        if x_user_id:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
+        if not x_user_id:
+            if guest_token:
+                cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
+        if not cart_row:
+            new_id = f"cart-{uuid4().hex}"
+            insert_values = {
+                "id": new_id,
+                "user_id": x_user_id,
+                "guest_token": None if x_user_id else (guest_token or uuid4().hex),
+                # важно: tenant_id выставляется на стороне БД через current_setting в политике
+            }
+            # Явно сохраняем tenant_id в соответствии с текущей сессией
+            s.execute(
+                t_carts.insert().values(**insert_values, tenant_id=func.current_setting("app.tenant_id", True))
+            )
+            cart_row = s.execute(select(t_carts).where(t_carts.c.id == new_id)).mappings().first()
+
+        cart_id = cart_row["id"]
+
+        # determine price snapshot and validate presence
+        price_row = s.execute(
+            select(t_prices.c.amount).where(t_prices.c.offer_id == body.offer_id).limit(1)
+        ).first()
+        if not price_row:
+            raise HTTPException(status_code=422, detail={"code": "price_not_found", "message": "price not found for offer"})
+        price_snapshot = price_row[0]
+
+        # validate stock availability
+        total_stock = s.execute(
+            select(func.coalesce(func.sum(t_stocks.c.qty), 0)).where(t_stocks.c.offer_id == body.offer_id)
+        ).scalar() or 0
+        if body.qty > int(total_stock):
+            raise HTTPException(status_code=422, detail={"code": "insufficient_stock", "message": "not enough stock"})
+
+        # upsert item by (cart_id, offer_id)
+        stmt = (
+            pg_insert(t_items)
+            .values(
+                cart_id=cart_id,
+                offer_id=body.offer_id,
+                qty=body.qty,
+                price_snapshot=price_snapshot,
+                tenant_id=func.current_setting("app.tenant_id", True),
+            )
+            .on_conflict_do_update(
+                index_elements=[t_items.c.cart_id, t_items.c.offer_id],
+                set_={"qty": body.qty}
+            )
+        )
+        s.execute(stmt)
+
+        # bump version
+        s.execute(
+            update(t_carts)
+            .where(t_carts.c.id == cart_id)
+            .values(version=t_carts.c.version + 1, updated_at=func.now())
+        )
+
+        # return updated cart
+        items = [
+            CartItem(
+                offer_id=row["offer_id"],
+                qty=row["qty"],
+                price=float(row["price_snapshot"]) if row["price_snapshot"] is not None else None,
+            )
+            for row in s.execute(select(t_items).where(t_items.c.cart_id == cart_id).order_by(t_items.c.offer_id)).mappings().all()
+        ]
+        total = sum((it.price or 0.0) * it.qty for it in items)
+        new_version = s.execute(select(t_carts.c.version).where(t_carts.c.id == cart_id)).scalar()
+        try:
+            response.headers["ETag"] = f'W/"{int(new_version)}"'
+        except Exception:
+            pass
+        return Cart(id=cart_id, items=items, total=round(total, 2))
+
+
+@router.patch(
+    "/cart/items/{offer_id}",
+    summary="Update item qty / Обновить количество позиции",
+    description=(
+        "English: Updates qty for specific offer. Uses ETag/If-Match for concurrency.\n\n"
+        "Русский: Обновляет количество для оффера. Использует ETag/If-Match для конкуренции."
+    ),
+    responses={
+        200: {"description": "Item updated", "model": Cart},
+        400: {"description": "Bad request"},
+        404: {"description": "Not found"},
+        409: {"description": "ETag mismatch"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too Many Requests"},
+    },
+)
+def update_item(
+    request: Request,
+    response: Response,
+    offer_id: str = Path(..., min_length=1, max_length=128),
+    body: UpdateItemRequest = ...,  # noqa: B008
+    if_match: Optional[str] = Header(default=None, alias="If-Match"),
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
+    x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
+) -> Cart:
+    md = MetaData()
+    with session_scope() as s:
+        t_carts = Table("carts", md, autoload_with=s.bind)
+        t_items = Table("cart_items", md, autoload_with=s.bind)
+        t_stocks = Table("stocks", md, autoload_with=s.bind)
+
+        guest_token: Optional[str] = request.cookies.get("guest_token")
+        cart_row = None
+        if x_user_id:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
+        if not x_user_id and guest_token:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
+        if not cart_row:
+            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+
+        current_version = int(cart_row["version"]) if cart_row.get("version") is not None else 0
+        if if_match is not None:
+            token = if_match.strip()
+            token = token.removeprefix("W/").strip().strip('"')
+            try:
+                expected = int(token)
+            except Exception:
+                raise HTTPException(status_code=409, detail={"code": "etag_mismatch", "message": "invalid_if_match"})
+            if expected != current_version:
+                raise HTTPException(status_code=409, detail={"code": "etag_mismatch", "message": "version conflict"})
+
+        if body.qty == 0:
+            result = s.execute(
+                delete(t_items).where(t_items.c.cart_id == cart_row["id"], t_items.c.offer_id == offer_id)
+            )
+            if result.rowcount == 0:
+                raise HTTPException(status_code=404, detail={"code": "not_found", "message": "item not found"})
+        else:
+            found = s.execute(
+                select(func.count()).select_from(t_items).where(t_items.c.cart_id == cart_row["id"], t_items.c.offer_id == offer_id)
+            ).scalar()
+            if not found:
+                raise HTTPException(status_code=404, detail={"code": "not_found", "message": "item not found"})
+            # validate stock availability for new qty
+            total_stock = s.execute(
+                select(func.coalesce(func.sum(t_stocks.c.qty), 0)).where(t_stocks.c.offer_id == offer_id)
+            ).scalar() or 0
+            if body.qty > int(total_stock):
+                raise HTTPException(status_code=422, detail={"code": "insufficient_stock", "message": "not enough stock"})
+            s.execute(
+                update(t_items).where(t_items.c.cart_id == cart_row["id"], t_items.c.offer_id == offer_id).values(qty=body.qty)
+            )
+
+        s.execute(
+            update(t_carts)
+            .where(t_carts.c.id == cart_row["id"])
+            .values(version=t_carts.c.version + 1, updated_at=func.now())
+        )
+
+        items = [
+            CartItem(
+                offer_id=row["offer_id"],
+                qty=row["qty"],
+                price=float(row["price_snapshot"]) if row["price_snapshot"] is not None else None,
+            )
+            for row in s.execute(select(t_items).where(t_items.c.cart_id == cart_row["id"]).order_by(t_items.c.offer_id)).mappings().all()
+        ]
+        total = sum((it.price or 0.0) * it.qty for it in items)
+        new_version = s.execute(select(t_carts.c.version).where(t_carts.c.id == cart_row["id"]).limit(1)).scalar()
+        try:
+            response.headers["ETag"] = f'W/"{int(new_version)}"'
+        except Exception:
+            pass
+        return Cart(id=cart_row["id"], items=items, total=round(total, 2))
+
+
+@router.delete(
+    "/cart/items/{offer_id}",
+    status_code=204,
+    summary="Remove item / Удалить позицию",
+    description=(
+        "English: Removes specific offer from cart.\n\n"
+        "Русский: Удаляет указанную позицию из корзины."
+    ),
+    responses={
+        204: {"description": "Item removed"},
+        404: {"description": "Not found"},
+        429: {"description": "Too Many Requests"},
+    },
+)
+def remove_item(
+    request: Request,
+    response: Response,
+    offer_id: str = Path(..., min_length=1, max_length=128),
+    if_match: Optional[str] = Header(default=None, alias="If-Match"),
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
+    x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
+) -> None:
+    md = MetaData()
+    with session_scope() as s:
+        t_carts = Table("carts", md, autoload_with=s.bind)
+        t_items = Table("cart_items", md, autoload_with=s.bind)
+
+        guest_token: Optional[str] = request.cookies.get("guest_token")
+        cart_row = None
+        if x_user_id:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
+        if not x_user_id and guest_token:
+            cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
+        if not cart_row:
+            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+
+        if if_match is not None:
+            current_version = int(cart_row["version"]) if cart_row.get("version") is not None else 0
+            token = if_match.strip().removeprefix("W/").strip().strip('"')
+            try:
+                expected = int(token)
+            except Exception:
+                raise HTTPException(status_code=409, detail={"code": "etag_mismatch", "message": "invalid_if_match"})
+            if expected != current_version:
+                raise HTTPException(status_code=409, detail={"code": "etag_mismatch", "message": "version conflict"})
+
+        result = s.execute(
+            delete(t_items).where(t_items.c.cart_id == cart_row["id"], t_items.c.offer_id == offer_id)
+        )
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "item not found"})
+
+        s.execute(
+            update(t_carts)
+            .where(t_carts.c.id == cart_row["id"])
+            .values(version=t_carts.c.version + 1, updated_at=func.now())
+        )
+        new_version = s.execute(select(t_carts.c.version).where(t_carts.c.id == cart_row["id"]).limit(1)).scalar()
+        try:
+            response.headers["ETag"] = f'W/"{int(new_version)}"'
+        except Exception:
+            pass
+        return None
+
+

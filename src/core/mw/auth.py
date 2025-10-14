@@ -47,6 +47,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             or path.startswith("/docs/")
             or path.startswith("/api/v1/catalog/")
             or path.startswith("/api/v1/auth/")
+            or path.startswith("/api/v1/cart")
             or path.startswith("/internal/")
         ):
             return await call_next(request)

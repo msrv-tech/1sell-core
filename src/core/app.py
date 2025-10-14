@@ -70,6 +70,9 @@ def create_app() -> FastAPI:
         from .api.stocks_batch import router as stocks_router  # type: ignore
 
         app.include_router(stocks_router, prefix="/api/v1")
+        from .api.cart import router as cart_router  # type: ignore
+
+        app.include_router(cart_router, prefix="/api/v1")
     except Exception:
         pass
 

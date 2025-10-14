@@ -34,9 +34,15 @@ def register_error_handlers(app: FastAPI) -> None:
             "http_error",
             extra={"trace_id": get_trace_id(), "path": request.url.path, "method": request.method, "status": exc.status_code},
         )
-        # Деталь может быть str или dict
-        message = exc.detail if isinstance(exc.detail, str) else "http_error"
-        return _error_response(status_code=exc.status_code, code="http_error", message=message)
+        # Деталь может быть str или dict с {code, message, details}
+        if isinstance(exc.detail, dict):
+            code = exc.detail.get("code", "http_error")
+            message = exc.detail.get("message", "http_error")
+            details = exc.detail.get("details")
+            return _error_response(status_code=exc.status_code, code=code, message=message, details=details)
+        else:
+            message = str(exc.detail)
+            return _error_response(status_code=exc.status_code, code="http_error", message=message)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exc_handler(request: Request, exc: RequestValidationError):  # type: ignore[override]

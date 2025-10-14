@@ -26,12 +26,14 @@ def dev_seed() -> None:
         t_stocks = Table("stocks", md, autoload_with=s.bind)
         t_orders = Table("orders", md, autoload_with=s.bind)
         t_items = Table("order_items", md, autoload_with=s.bind)
+        t_cart_items = Table("cart_items", md, autoload_with=s.bind)
 
         # очистим записи, чтобы сид был идемпотентен
         s.execute(t_items.delete().where(t_items.c.order_id == "ord-demo-1"))
         s.execute(t_orders.delete().where(t_orders.c.id == "ord-demo-1"))
         s.execute(t_stocks.delete().where(t_stocks.c.offer_id.in_(["p-100-s", "p-100-m", "p-200-42"])))
         s.execute(t_prices.delete().where(t_prices.c.offer_id.in_(["p-100-s", "p-100-m", "p-200-42"])))
+        s.execute(t_cart_items.delete().where(t_cart_items.c.offer_id.in_(["p-100-s", "p-100-m", "p-200-42"])))
         s.execute(t_offers.delete().where(t_offers.c.id.in_(["p-100-s", "p-100-m", "p-200-42"])))
         s.execute(t_products.delete().where(t_products.c.id.in_(["p-100", "p-200"])))
 
