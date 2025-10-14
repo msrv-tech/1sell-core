@@ -7,7 +7,7 @@ from typing import Optional  # noqa: F401 - kept for forward compatibility
 
 import secrets
 
-from fastapi import APIRouter, HTTPException, Header, Request
+from fastapi import APIRouter, HTTPException, Header, Request, Response
 from pydantic import BaseModel, EmailStr
 
 from ..db import session_scope
@@ -18,6 +18,7 @@ from ..repositories.user_sessions import UserSessionsRepository
 from ..repositories.email_outbox import EmailOutboxRepository
 from ..services.email_templates import render_signup_verification, render_password_reset
 from ..repositories.password_resets import PasswordResetsRepository
+from sqlalchemy import MetaData, Table, select, insert, update
 
 
 router = APIRouter()
@@ -119,7 +120,7 @@ class TokenRequest(BaseModel):
 
 
 @router.post("/auth/token")
-def token(req: TokenRequest):
+def token(req: TokenRequest, request: Request, response: Response):
     with session_scope() as s:
         users = UsersRepository(s)
         u = users.get_by_email(str(req.email))
@@ -130,8 +131,51 @@ def token(req: TokenRequest):
         refresh = secrets.token_urlsafe(32)
         expires = datetime.now(timezone.utc) + timedelta(days=30)
         UserSessionsRepository(s).create(int(u["id"]), refresh, expires)
+
+        # merge guest cart -> user cart if guest_token present
+        guest_token = request.cookies.get("guest_token")
+        if guest_token:
+            md = MetaData()
+            t_carts = Table("carts", md, autoload_with=s.bind)
+            t_items = Table("cart_items", md, autoload_with=s.bind)
+
+            # найти гостевую и пользовательскую корзины
+            guest_cart = s.execute(t_carts.select().where(t_carts.c.guest_token == guest_token)).mappings().first()
+            user_cart = s.execute(t_carts.select().where(t_carts.c.user_id == str(u["id"]))).mappings().first()
+            if guest_cart and not user_cart:
+                # просто привязываем гостевую корзину к пользователю
+                s.execute(update(t_carts).where(t_carts.c.id == guest_cart["id"]).values(user_id=str(u["id"])))
+            elif guest_cart and user_cart:
+                # мержим позиции: qty суммируется
+                g_items = s.execute(t_items.select().where(t_items.c.cart_id == guest_cart["id"])).mappings().all()
+                for gi in g_items:
+                    existing = s.execute(
+                        t_items.select().where(t_items.c.cart_id == user_cart["id"], t_items.c.offer_id == gi["offer_id"]).limit(1)
+                    ).mappings().first()
+                    if existing:
+                        s.execute(
+                            update(t_items)
+                            .where(t_items.c.cart_id == user_cart["id"], t_items.c.offer_id == gi["offer_id"])
+                            .values(qty=existing["qty"] + gi["qty"])
+                        )
+                    else:
+                        s.execute(
+                            insert(t_items).values(
+                                cart_id=user_cart["id"],
+                                offer_id=gi["offer_id"],
+                                qty=gi["qty"],
+                                price_snapshot=gi["price_snapshot"],
+                                tenant_id=guest_cart["tenant_id"],
+                            )
+                        )
+                # удаляем гостевую корзину
+                s.execute(t_items.delete().where(t_items.c.cart_id == guest_cart["id"]))
+                s.execute(t_carts.delete().where(t_carts.c.id == guest_cart["id"]))
+
         s.commit()
         _token_issued_total.inc()
+        # сбрасываем гостевую cookie, чтобы браузер не держал устаревший guest_token
+        response.delete_cookie("guest_token", path="/")
         return {"access_token": access, "token_type": "bearer", "refresh_token": refresh}
 
 

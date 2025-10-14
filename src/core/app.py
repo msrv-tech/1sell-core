@@ -30,6 +30,9 @@ def create_app() -> FastAPI:
         from .mw.security import SecurityHeadersMiddleware  # type: ignore
 
         app.add_middleware(SecurityHeadersMiddleware)
+        from .mw.guest_cookie import GuestCookieMiddleware  # type: ignore
+
+        app.add_middleware(GuestCookieMiddleware)
     except Exception:
         pass
 
