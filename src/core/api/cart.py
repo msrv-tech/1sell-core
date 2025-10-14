@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, HTTPException, Path, Query, status, Response, Request
+from fastapi import APIRouter, Header, HTTPException, Path, Response, Request
 from pydantic import BaseModel, Field, conint, constr
 from typing import List, Optional
 from uuid import uuid4
@@ -443,8 +443,18 @@ def apply_coupon(
         # Простейший каркас купонов
         code = body.code.upper()
         if code == "NOTFOUND":
+            from .health import inc_coupon_error
+            try:
+                inc_coupon_error()
+            except Exception:
+                pass
             raise HTTPException(status_code=404, detail={"code": "coupon_not_found", "message": "coupon not found"})
         if code == "EXPIRED":
+            from .health import inc_coupon_error
+            try:
+                inc_coupon_error()
+            except Exception:
+                pass
             raise HTTPException(status_code=422, detail={"code": "coupon_expired", "message": "coupon expired"})
         discount = 0.0
         if code == "SAVE10":  # 10% от суммы
@@ -452,9 +462,19 @@ def apply_coupon(
         elif code == "FIX50":  # фиксированная скидка 50
             discount = 50.0
         else:
+            from .health import inc_coupon_error
+            try:
+                inc_coupon_error()
+            except Exception:
+                pass
             raise HTTPException(status_code=422, detail={"code": "coupon_invalid", "message": "invalid coupon"})
 
         new_total = max(0.0, round(subtotal - discount, 2))
+        from .health import inc_coupon_apply, inc_coupon_error  # local import
+        try:
+            inc_coupon_apply()
+        except Exception:
+            pass
 
         # bump version корзины
         s.execute(update(t_carts).where(t_carts.c.id == cart_row["id"]).values(version=t_carts.c.version + 1, updated_at=func.now()))

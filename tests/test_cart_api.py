@@ -108,7 +108,10 @@ def test_cart_insufficient_stock_and_price_validation():
     )
     assert r3.status_code == 201
     # берём старый ETag и шлём неверный
-    r4 = client.get("/api/v1/cart", headers={"Cookie": f"guest_token={guest}"})
+    r4 = client.get(
+        "/api/v1/cart",
+        headers={"Cookie": f"guest_token={guest}"},
+    )
     bad_etag = 'W/"-1"'
     r5 = client.patch(
         "/api/v1/cart/items/p-200-42",

@@ -3,9 +3,9 @@ from __future__ import annotations
 # no additional typing imports required
 
 from fastapi import APIRouter, Response
-from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, Gauge, generate_latest
 from ..db import session_scope
-from sqlalchemy import text
+from sqlalchemy import text, MetaData, Table, func, select
 
 
 router = APIRouter(tags=["infra"])  # служебные ручки
@@ -39,6 +39,14 @@ _rate_limit_rejections_total = Counter(
     ["tenant", "key"],
     registry=_registry,
 )
+
+# Carts metrics
+_carts_total = Gauge("carts_total", "Total number of carts", registry=_registry)
+_carts_active = Gauge("carts_active", "Number of carts with at least 1 item", registry=_registry)
+_cart_items_avg = Gauge("cart_items_avg", "Average items per active cart", registry=_registry)
+_cart_merges_total = Counter("cart_merges_total", "Total cart merges on login", registry=_registry)
+_cart_coupon_apply_total = Counter("cart_coupon_apply_total", "Total coupon apply operations", registry=_registry)
+_cart_coupon_errors_total = Counter("cart_coupon_errors_total", "Total coupon apply errors", registry=_registry)
 
 
 @router.get(
@@ -88,5 +96,36 @@ def observe_latency(path: str, method: str, seconds: float) -> None:
 
 def inc_rate_limit_rejection(tenant: str, key: str) -> None:
     _rate_limit_rejections_total.labels(tenant=tenant, key=key).inc()
+
+
+def inc_cart_merge() -> None:
+    _cart_merges_total.inc()
+
+
+def inc_coupon_apply() -> None:
+    _cart_coupon_apply_total.inc()
+
+
+def inc_coupon_error() -> None:
+    _cart_coupon_errors_total.inc()
+
+
+def compute_and_set_cart_gauges() -> None:
+    """Recompute and set cart gauges from DB."""
+    md = MetaData()
+    with session_scope() as s:
+        t_carts = Table("carts", md, autoload_with=s.bind)
+        t_items = Table("cart_items", md, autoload_with=s.bind)
+        total = s.execute(select(func.count()).select_from(t_carts)).scalar() or 0
+        active = s.execute(
+            select(func.count(func.distinct(t_items.c.cart_id)))
+        ).scalar() or 0
+        avg = 0.0
+        if active:
+            total_items = s.execute(select(func.count()).select_from(t_items)).scalar() or 0
+            avg = float(total_items) / float(active)
+        _carts_total.set(int(total))
+        _carts_active.set(int(active))
+        _cart_items_avg.set(avg)
 
 

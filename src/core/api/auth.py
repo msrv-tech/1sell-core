@@ -18,7 +18,7 @@ from ..repositories.user_sessions import UserSessionsRepository
 from ..repositories.email_outbox import EmailOutboxRepository
 from ..services.email_templates import render_signup_verification, render_password_reset
 from ..repositories.password_resets import PasswordResetsRepository
-from sqlalchemy import MetaData, Table, select, insert, update
+from sqlalchemy import MetaData, Table, insert, update
 
 
 router = APIRouter()
@@ -145,6 +145,8 @@ def token(req: TokenRequest, request: Request, response: Response):
             if guest_cart and not user_cart:
                 # просто привязываем гостевую корзину к пользователю
                 s.execute(update(t_carts).where(t_carts.c.id == guest_cart["id"]).values(user_id=str(u["id"])))
+                from ..api.health import inc_cart_merge  # local import to avoid cycles
+                inc_cart_merge()
             elif guest_cart and user_cart:
                 # мержим позиции: qty суммируется
                 g_items = s.execute(t_items.select().where(t_items.c.cart_id == guest_cart["id"])).mappings().all()
@@ -171,6 +173,8 @@ def token(req: TokenRequest, request: Request, response: Response):
                 # удаляем гостевую корзину
                 s.execute(t_items.delete().where(t_items.c.cart_id == guest_cart["id"]))
                 s.execute(t_carts.delete().where(t_carts.c.id == guest_cart["id"]))
+                from ..api.health import inc_cart_merge  # local import
+                inc_cart_merge()
 
         s.commit()
         _token_issued_total.inc()

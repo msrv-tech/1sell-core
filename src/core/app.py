@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+import asyncio
 
 
 def create_app() -> FastAPI:
@@ -139,6 +140,16 @@ def create_app() -> FastAPI:
         from .api.oauth_vk import router as oauth_vk_router  # type: ignore
 
         app.include_router(oauth_vk_router, prefix="/api/v1")
+    except Exception:
+        pass
+
+    # Фоновая очистка TTL корзин
+    try:
+        from .services.ttl_cleanup import start_cleanup_scheduler  # type: ignore
+
+        stop_event = start_cleanup_scheduler(asyncio.get_event_loop())
+        # Возможная остановка при завершении (опционально)
+        app.state.ttl_cleanup_stop = stop_event  # type: ignore[attr-defined]
     except Exception:
         pass
 

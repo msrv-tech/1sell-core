@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from src.core.app import create_app
 from src.core.db import session_scope
-from sqlalchemy import MetaData, Table, insert, delete, update, select
+from sqlalchemy import MetaData, Table, insert, delete, select
 
 
 client = TestClient(create_app())
