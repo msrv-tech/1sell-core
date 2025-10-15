@@ -62,9 +62,25 @@ def list_catalog_products(q: Optional[str] = Query(default=None)) -> list[Produc
                     currency=min_price_row[1] or "RUB"
                 )
             
+            # Обрабатываем изображения
+            images = product_data.get("images", [])
+            if isinstance(images, str):
+                # Если images - это строка (JSON), парсим её
+                try:
+                    import json
+                    images = json.loads(images) if images else []
+                except (json.JSONDecodeError, TypeError):
+                    images = []
+            elif not isinstance(images, list):
+                images = []
+            
+            # Удаляем images из product_data, чтобы избежать дублирования
+            product_data_clean = {k: v for k, v in product_data.items() if k != "images"}
+            
             result.append(ProductPublic(
-                **product_data,
-                min_price=min_price
+                **product_data_clean,
+                min_price=min_price,
+                images=images
             ))
             
         return result

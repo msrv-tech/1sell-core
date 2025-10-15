@@ -14,7 +14,7 @@ def create_app() -> FastAPI:
             "Русский: Ядро API для заказов, товаров и интеграций."
             " Необязательные заголовки: X-Request-Id, X-Trace-Id."
         ),
-        version="0.1.9",
+        version="0.1.11",
     )
 
     # Подключаем middleware
@@ -126,6 +126,12 @@ def create_app() -> FastAPI:
         from .admin import router as admin_router  # type: ignore
 
         app.include_router(admin_router)
+        from .api.media import router as media_router  # type: ignore
+
+        app.include_router(media_router)
+        from .api.media_static import router as media_static_router  # type: ignore
+
+        app.include_router(media_static_router)
     except Exception:
         pass
 
