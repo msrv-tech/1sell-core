@@ -109,7 +109,7 @@ def test_cart_insufficient_stock_and_price_validation():
     )
     assert r3.status_code == 201
     # берём старый ETag и шлём неверный
-    r4 = client.get(
+    client.get(
         "/api/v1/cart",
         headers={"Cookie": f"guest_token={guest}"},
     )

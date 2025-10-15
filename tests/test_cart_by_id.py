@@ -1,8 +1,6 @@
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
-from src.core.db import session_scope
-from sqlalchemy import MetaData, Table, insert
 
 
 client = TestClient(create_app())

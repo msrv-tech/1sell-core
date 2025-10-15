@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from sqlalchemy import MetaData, Table, delete, text
 
 from ..celery_app import celery_app

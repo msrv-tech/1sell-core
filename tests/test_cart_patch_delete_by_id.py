@@ -1,8 +1,6 @@
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
-from src.core.db import session_scope
-from sqlalchemy import MetaData, Table, insert
 
 
 client = TestClient(create_app())
@@ -125,8 +123,6 @@ def test_cart_operations_backward_compatibility():
     # 1. Создаем корзину через cookie
     r1 = client.get("/api/v1/cart", cookies={"guest_token": "test-guest-789"})
     assert r1.status_code == 200
-    cart_data = r1.json()
-    cart_id = cart_data["id"]
 
     # 2. Добавляем товар через cookie
     r2 = client.post(
@@ -167,8 +163,7 @@ def test_cart_id_takes_priority_over_cookies():
     assert r.status_code == 204
 
     # 1. Создаем две разные корзины
-    r1 = client.get("/api/v1/cart", cookies={"guest_token": "cookie-cart"})
-    cookie_cart_id = r1.json()["id"]
+    client.get("/api/v1/cart", cookies={"guest_token": "cookie-cart"})
     
     r2 = client.get("/api/v1/cart")
     id_cart_id = r2.json()["id"]

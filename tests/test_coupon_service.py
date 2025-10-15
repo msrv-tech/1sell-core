@@ -1,7 +1,7 @@
 """Unit-тесты для CouponService"""
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import MagicMock
 
