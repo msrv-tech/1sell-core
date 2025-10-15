@@ -3,10 +3,11 @@ from __future__ import annotations
 from decimal import Decimal
 from fastapi import APIRouter, Header, HTTPException, Path, Response, Request
 from pydantic import BaseModel, Field, conint, constr
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from uuid import uuid4
 from sqlalchemy import MetaData, Table, select, func, update, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
 from src.core.db import session_scope
 from src.core.repositories.coupons import CouponsRepository
 from src.core.services.coupons import (
@@ -22,6 +23,63 @@ from src.core.services.coupons import (
 
 
 router = APIRouter(tags=["Cart"], responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
+
+
+def _find_or_create_cart(
+    s: Session,
+    request: Request,
+    response: Response,
+    cart_id: Optional[str] = None,
+    x_user_id: Optional[str] = None,
+    create_if_not_found: bool = True,
+) -> Tuple[dict, Optional[str]]:
+    """Находит или создает корзину. Возвращает (cart_row, guest_token)"""
+    md = MetaData()
+    t_carts = Table("carts", md, autoload_with=s.bind)
+    guest_token: Optional[str] = request.cookies.get("guest_token")
+    cart_row = None
+
+    # Если передан cart_id - ищем по нему
+    if cart_id:
+        cart_row = s.execute(
+            select(t_carts).where(t_carts.c.id == cart_id).limit(1)
+        ).mappings().first()
+        if not cart_row and not create_if_not_found:
+            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+    else:
+        # Старая логика по user_id или guest_token
+        if x_user_id:
+            cart_row = s.execute(
+                select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)
+            ).mappings().first()
+        if not x_user_id:
+            if not guest_token:
+                guest_token = uuid4().hex
+                response.set_cookie(
+                    key="guest_token",
+                    value=guest_token,
+                    httponly=True,
+                    samesite="lax",
+                )
+            cart_row = s.execute(
+                select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)
+            ).mappings().first()
+
+        # Создаём корзину при отсутствии (только если разрешено)
+        if not cart_row and create_if_not_found:
+            new_id = f"cart-{uuid4().hex}"
+            insert_values = {
+                "id": new_id,
+                "user_id": x_user_id,
+                "guest_token": None if x_user_id else guest_token,
+            }
+            s.execute(t_carts.insert().values(**insert_values))
+            cart_row = s.execute(select(t_carts).where(t_carts.c.id == new_id)).mappings().first()
+
+    if not cart_row:
+        raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+    
+    return dict(cart_row), guest_token
 
 
 class CartItem(BaseModel):
@@ -55,58 +113,32 @@ class ApplyCouponRequest(BaseModel):
     "/cart",
     summary="Get current cart / Получить текущую корзину",
     description=(
-        "English: Returns current cart for user or guest (by cookie).\n\n"
-        "Русский: Возвращает текущую корзину пользователя или гостя (по cookie)."
+        "English: Returns current cart for user or guest (by cookie) or by cart_id.\n\n"
+        "Русский: Возвращает текущую корзину пользователя или гостя (по cookie) или по cart_id."
     ),
     responses={
         200: {"description": "Cart returned", "model": Cart},
         400: {"description": "Bad request"},
+        404: {"description": "Cart not found"},
         429: {"description": "Too Many Requests"},
     },
 )
 def get_cart(
     request: Request,
     response: Response,
+    cart_id: Optional[str] = None,
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
     x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
 ) -> Cart:
-    md = MetaData()
     with session_scope() as s:
-        t_carts = Table("carts", md, autoload_with=s.bind)
+        # Находим или создаем корзину
+        cart_row, guest_token = _find_or_create_cart(
+            s, request, response, cart_id, x_user_id, create_if_not_found=True
+        )
+        
+        md = MetaData()
         t_items = Table("cart_items", md, autoload_with=s.bind)
-
-        # Определяем ключ поиска: user_id или guest_token из cookie
-        guest_token: Optional[str] = request.cookies.get("guest_token")
-
-        cart_row = None
-        if x_user_id:
-            cart_row = s.execute(
-                select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)
-            ).mappings().first()
-        if not x_user_id:
-            if not guest_token:
-                guest_token = uuid4().hex
-                response.set_cookie(
-                    key="guest_token",
-                    value=guest_token,
-                    httponly=True,
-                    samesite="lax",
-                )
-            cart_row = s.execute(
-                select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)
-            ).mappings().first()
-
-        # Создаём корзину при отсутствии
-        if not cart_row:
-            new_id = f"cart-{uuid4().hex}"
-            insert_values = {
-                "id": new_id,
-                "user_id": x_user_id,
-                "guest_token": None if x_user_id else guest_token,
-            }
-            s.execute(t_carts.insert().values(**insert_values))
-            cart_row = s.execute(select(t_carts).where(t_carts.c.id == new_id)).mappings().first()
 
         # Загружаем позиции
         items = [
@@ -145,6 +177,7 @@ def add_item(
     request: Request,
     response: Response,
     body: AddItemRequest,
+    cart_id: Optional[str] = None,
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
     x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
@@ -163,26 +196,9 @@ def add_item(
             raise HTTPException(status_code=422, detail={"code": "offer_not_found", "message": "offer_id not found"})
 
         # locate or create cart
-        guest_token: Optional[str] = request.cookies.get("guest_token")
-        cart_row = None
-        if x_user_id:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
-        if not x_user_id:
-            if guest_token:
-                cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
-        if not cart_row:
-            new_id = f"cart-{uuid4().hex}"
-            insert_values = {
-                "id": new_id,
-                "user_id": x_user_id,
-                "guest_token": None if x_user_id else (guest_token or uuid4().hex),
-                # важно: tenant_id выставляется на стороне БД через current_setting в политике
-            }
-            # Явно сохраняем tenant_id в соответствии с текущей сессией
-            s.execute(
-                t_carts.insert().values(**insert_values, tenant_id=func.current_setting("app.tenant_id", True))
-            )
-            cart_row = s.execute(select(t_carts).where(t_carts.c.id == new_id)).mappings().first()
+        cart_row, guest_token = _find_or_create_cart(
+            s, request, response, cart_id, x_user_id, create_if_not_found=True
+        )
 
         cart_id = cart_row["id"]
 
