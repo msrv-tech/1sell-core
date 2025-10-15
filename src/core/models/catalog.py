@@ -28,6 +28,7 @@ class ProductPublic(BaseModel):
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     min_price: Optional[Money] = Field(default=None, description="Минимальная цена")
     images: List[str] = Field(default_factory=list, description="Список URL изображений")
+    primary_image_url: Optional[str] = Field(default=None, description="URL основного изображения")
 
 
 class OfferPublic(BaseModel):

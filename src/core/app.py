@@ -132,6 +132,9 @@ def create_app() -> FastAPI:
         from .api.media_static import router as media_static_router  # type: ignore
 
         app.include_router(media_static_router)
+        from .api.media_attach import router as media_attach_router  # type: ignore
+
+        app.include_router(media_attach_router)
     except Exception:
         pass
 

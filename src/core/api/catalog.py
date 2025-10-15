@@ -74,13 +74,17 @@ def list_catalog_products(q: Optional[str] = Query(default=None)) -> list[Produc
             elif not isinstance(images, list):
                 images = []
             
+            # Определяем primary_image_url (первое изображение)
+            primary_image_url = images[0] if images else None
+            
             # Удаляем images из product_data, чтобы избежать дублирования
             product_data_clean = {k: v for k, v in product_data.items() if k != "images"}
             
             result.append(ProductPublic(
                 **product_data_clean,
                 min_price=min_price,
-                images=images
+                images=images,
+                primary_image_url=primary_image_url
             ))
             
         return result

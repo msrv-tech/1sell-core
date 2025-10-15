@@ -17,6 +17,7 @@ celery_app = Celery(
     include=[
         "src.core.tasks.cleanup",
         "src.core.tasks.exports",
+        "src.core.tasks.media",
     ]
 )
 
@@ -48,6 +49,15 @@ celery_app.conf.beat_schedule = {
     "cleanup-idempotency-keys": {
         "task": "src.core.tasks.cleanup.cleanup_idempotency_keys",
         "schedule": crontab(hour="4", minute="0"),  # Daily at 4:00 AM
+    },
+    "cleanup-orphaned-media": {
+        "task": "src.core.tasks.cleanup.cleanup_orphaned_media",
+        "schedule": crontab(hour="5", minute="0"),  # Daily at 5:00 AM
+    },
+    "batch-resize-images": {
+        "task": "src.core.tasks.media.batch_resize_images",
+        "schedule": crontab(hour="6", minute="0"),  # Daily at 6:00 AM
+        "kwargs": {"entity_type": "product", "limit": 50},
     },
 }
 
