@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from fastapi import APIRouter, Header, HTTPException, Path, Response, Request
 from pydantic import BaseModel, Field, conint, constr
 from typing import List, Optional
@@ -7,6 +8,17 @@ from uuid import uuid4
 from sqlalchemy import MetaData, Table, select, func, update, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from src.core.db import session_scope
+from src.core.repositories.coupons import CouponsRepository
+from src.core.services.coupons import (
+    CouponService,
+    CouponNotFoundError,
+    CouponInactiveError,
+    CouponExpiredError,
+    CouponNotYetValidError,
+    CouponUsageLimitReachedError,
+    CouponMinOrderAmountError,
+    CouponValidationError,
+)
 
 
 router = APIRouter(tags=["Cart"], responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
@@ -22,6 +34,8 @@ class Cart(BaseModel):
     id: str
     items: List[CartItem]
     total: float
+    discount: Optional[float] = Field(default=None, description="Discount amount")
+    applied_coupon: Optional[str] = Field(default=None, description="Applied coupon code")
 
 
 class AddItemRequest(BaseModel):
@@ -108,7 +122,7 @@ def get_cart(
             response.headers["ETag"] = f'W/"{int(cart_row["version"]) }"'
         except Exception:
             pass
-        return Cart(id=cart_row["id"], items=items, total=round(total, 2))
+        return Cart(id=cart_row["id"], items=items, total=round(total, 2), discount=None, applied_coupon=None)
 
 
 @router.post(
@@ -226,7 +240,7 @@ def add_item(
             response.headers["ETag"] = f'W/"{int(new_version)}"'
         except Exception:
             pass
-        return Cart(id=cart_id, items=items, total=round(total, 2))
+        return Cart(id=cart_id, items=items, total=round(total, 2), discount=None, applied_coupon=None)
 
 
 @router.patch(
@@ -323,7 +337,7 @@ def update_item(
             response.headers["ETag"] = f'W/"{int(new_version)}"'
         except Exception:
             pass
-        return Cart(id=cart_row["id"], items=items, total=round(total, 2))
+        return Cart(id=cart_row["id"], items=items, total=round(total, 2), discount=None, applied_coupon=None)
 
 
 @router.delete(
@@ -440,41 +454,62 @@ def apply_coupon(
         ]
         subtotal = sum((it.price or 0.0) * it.qty for it in items)
 
-        # Простейший каркас купонов
-        code = body.code.upper()
-        if code == "NOTFOUND":
+        # Используем CouponService для валидации и применения купона
+        coupon_repo = CouponsRepository(s)
+        coupon_service = CouponService(coupon_repo)
+        
+        try:
+            coupon, discount_decimal = coupon_service.apply_coupon(
+                body.code,
+                Decimal(str(subtotal))
+            )
+            discount = float(discount_decimal)
+            
+            # Метрика успешного применения
+            from .health import inc_coupon_apply
+            try:
+                inc_coupon_apply()
+            except Exception:
+                pass
+                
+        except CouponNotFoundError as e:
             from .health import inc_coupon_error
             try:
                 inc_coupon_error()
             except Exception:
                 pass
-            raise HTTPException(status_code=404, detail={"code": "coupon_not_found", "message": "coupon not found"})
-        if code == "EXPIRED":
+            raise HTTPException(
+                status_code=404,
+                detail={"code": e.code, "message": e.message}
+            )
+        except (
+            CouponInactiveError,
+            CouponExpiredError,
+            CouponNotYetValidError,
+            CouponUsageLimitReachedError,
+            CouponMinOrderAmountError,
+        ) as e:
             from .health import inc_coupon_error
             try:
                 inc_coupon_error()
             except Exception:
                 pass
-            raise HTTPException(status_code=422, detail={"code": "coupon_expired", "message": "coupon expired"})
-        discount = 0.0
-        if code == "SAVE10":  # 10% от суммы
-            discount = round(subtotal * 0.10, 2)
-        elif code == "FIX50":  # фиксированная скидка 50
-            discount = 50.0
-        else:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": e.code, "message": e.message}
+            )
+        except CouponValidationError as e:
             from .health import inc_coupon_error
             try:
                 inc_coupon_error()
             except Exception:
                 pass
-            raise HTTPException(status_code=422, detail={"code": "coupon_invalid", "message": "invalid coupon"})
+            raise HTTPException(
+                status_code=400,
+                detail={"code": e.code, "message": e.message}
+            )
 
         new_total = max(0.0, round(subtotal - discount, 2))
-        from .health import inc_coupon_apply, inc_coupon_error  # local import
-        try:
-            inc_coupon_apply()
-        except Exception:
-            pass
 
         # bump version корзины
         s.execute(update(t_carts).where(t_carts.c.id == cart_row["id"]).values(version=t_carts.c.version + 1, updated_at=func.now()))
@@ -484,6 +519,12 @@ def apply_coupon(
         except Exception:
             pass
 
-        return Cart(id=cart_row["id"], items=items, total=new_total)
+        return Cart(
+            id=cart_row["id"],
+            items=items,
+            total=new_total,
+            discount=discount,
+            applied_coupon=body.code
+        )
 
 
