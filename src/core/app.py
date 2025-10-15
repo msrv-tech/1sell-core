@@ -14,7 +14,7 @@ def create_app() -> FastAPI:
             "Русский: Ядро API для заказов, товаров и интеграций."
             " Необязательные заголовки: X-Request-Id, X-Trace-Id."
         ),
-        version="0.1.8",
+        version="0.1.9",
     )
 
     # Подключаем middleware

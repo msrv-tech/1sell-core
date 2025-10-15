@@ -280,6 +280,7 @@ def update_item(
     response: Response,
     offer_id: str = Path(..., min_length=1, max_length=128),
     body: UpdateItemRequest = ...,  # noqa: B008
+    cart_id: Optional[str] = None,
     if_match: Optional[str] = Header(default=None, alias="If-Match"),
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
@@ -291,14 +292,10 @@ def update_item(
         t_items = Table("cart_items", md, autoload_with=s.bind)
         t_stocks = Table("stocks", md, autoload_with=s.bind)
 
-        guest_token: Optional[str] = request.cookies.get("guest_token")
-        cart_row = None
-        if x_user_id:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
-        if not x_user_id and guest_token:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
-        if not cart_row:
-            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+        # Находим корзину
+        cart_row, guest_token = _find_or_create_cart(
+            s, request, response, cart_id, x_user_id, create_if_not_found=False
+        )
 
         current_version = int(cart_row["version"]) if cart_row.get("version") is not None else 0
         if if_match is not None:
@@ -374,6 +371,7 @@ def remove_item(
     request: Request,
     response: Response,
     offer_id: str = Path(..., min_length=1, max_length=128),
+    cart_id: Optional[str] = None,
     if_match: Optional[str] = Header(default=None, alias="If-Match"),
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
@@ -384,14 +382,10 @@ def remove_item(
         t_carts = Table("carts", md, autoload_with=s.bind)
         t_items = Table("cart_items", md, autoload_with=s.bind)
 
-        guest_token: Optional[str] = request.cookies.get("guest_token")
-        cart_row = None
-        if x_user_id:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
-        if not x_user_id and guest_token:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
-        if not cart_row:
-            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+        # Находим корзину
+        cart_row, guest_token = _find_or_create_cart(
+            s, request, response, cart_id, x_user_id, create_if_not_found=False
+        )
 
         if if_match is not None:
             current_version = int(cart_row["version"]) if cart_row.get("version") is not None else 0
@@ -441,6 +435,7 @@ def apply_coupon(
     body: ApplyCouponRequest,
     request: Request,
     response: Response,
+    cart_id: Optional[str] = None,
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
     x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
@@ -450,14 +445,10 @@ def apply_coupon(
         t_carts = Table("carts", md, autoload_with=s.bind)
         t_items = Table("cart_items", md, autoload_with=s.bind)
 
-        guest_token: Optional[str] = request.cookies.get("guest_token")
-        cart_row = None
-        if x_user_id:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)).mappings().first()
-        if not x_user_id and guest_token:
-            cart_row = s.execute(select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)).mappings().first()
-        if not cart_row:
-            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+        # Находим корзину
+        cart_row, guest_token = _find_or_create_cart(
+            s, request, response, cart_id, x_user_id, create_if_not_found=False
+        )
 
         # Рассчитываем сумму
         items = [
