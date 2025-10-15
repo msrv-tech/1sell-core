@@ -19,6 +19,7 @@ def ensure_clean_cart(guest_token: str) -> None:
         for r in rows:
             s.execute(t_items.delete().where(t_items.c.cart_id == r["id"]))
             s.execute(t_carts.delete().where(t_carts.c.id == r["id"]))
+        s.commit()
 
 
 def test_cart_flow_positive_and_etag():

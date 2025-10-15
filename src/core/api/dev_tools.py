@@ -30,7 +30,7 @@ def dev_seed() -> None:
         t_cart_items = Table("cart_items", md, autoload_with=s.bind)
         t_coupons = Table("coupons", md, autoload_with=s.bind)
 
-        # очистим записи, чтобы сид был идемпотентен
+        # очистим записи, чтобы сид был идемпотентен (зависимые сначала)
         s.execute(t_items.delete().where(t_items.c.order_id == "ord-demo-1"))
         s.execute(t_orders.delete().where(t_orders.c.id == "ord-demo-1"))
         s.execute(t_stocks.delete().where(t_stocks.c.offer_id.in_(["p-100-s", "p-100-m", "p-200-42"])))
@@ -41,6 +41,8 @@ def dev_seed() -> None:
         
         # очистим тестовые купоны
         s.execute(t_coupons.delete().where(t_coupons.c.code.in_(["SAVE10", "FIX50", "EXPIRED", "NOTFOUND"])))
+        
+        s.commit()  # коммитим очистку
 
         # insert demo products/offers
         s.execute(insert(t_products).values(id="p-100", external_id="p-100", title="T-Shirt", updated_at=None))

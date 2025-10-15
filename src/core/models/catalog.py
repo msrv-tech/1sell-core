@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, Field
+
+
+class Money(BaseModel):
+    """Денежная сумма с валютой"""
+    amount: float = Field(description="Сумма")
+    currency: str = Field(default="RUB", description="Валюта")
+
+
+class Price(BaseModel):
+    """Цена предложения"""
+    offer_id: str = Field(description="ID предложения")
+    price_type: str = Field(description="Тип цены (regular, sale, etc.)")
+    amount: float = Field(description="Сумма")
+    currency: str = Field(default="RUB", description="Валюта")
+    updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
+
+
+class ProductPublic(BaseModel):
+    """Публичная информация о продукте"""
+    id: str = Field(description="ID продукта")
+    external_id: Optional[str] = Field(default=None, description="Внешний ID")
+    title: str = Field(description="Название")
+    updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
+    min_price: Optional[Money] = Field(default=None, description="Минимальная цена")
+
+
+class OfferPublic(BaseModel):
+    """Публичная информация о предложении"""
+    id: str = Field(description="ID предложения")
+    product_id: str = Field(description="ID продукта")
+    sku: str = Field(description="SKU")
+    updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
+    price: Optional[Price] = Field(default=None, description="Цена")
