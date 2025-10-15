@@ -12,10 +12,13 @@ services:
       - DB_NAME=${DB_NAME}
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_URL=redis://redis:6379/0
       - RUN_DB_TESTS=1
       - DOCS_INTERNAL=1
     depends_on:
       pg:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     command: sh -lc "uvicorn src.core.app:create_app --factory --host 0.0.0.0 --port 8000 --reload"
     ports:
@@ -38,6 +41,60 @@ services:
     ports:
       - "5432:5432"
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - redis-data:/data
+
+  celery-worker:
+    build: .
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      - DB_HOST=pg
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_URL=redis://redis:6379/0
+      - CART_TTL_DAYS=30
+    depends_on:
+      pg:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A src.core.celery_app worker --loglevel=info --concurrency=2
+
+  celery-beat:
+    build: .
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      - DB_HOST=pg
+      - DB_PORT=5432
+      - DB_NAME=${DB_NAME}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_URL=redis://redis:6379/0
+      - CART_TTL_DAYS=30
+    depends_on:
+      pg:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A src.core.celery_app beat --loglevel=info
+
 volumes:
   db-data:
+  redis-data:
 
