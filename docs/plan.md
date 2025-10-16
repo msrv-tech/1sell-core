@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-075
-  title: Медиа: S3/MinIO бакет, presigned upload и публичные URL
-  task_ref: PLAN-CORE-075
+  id: PLAN-CORE-077
+  title: Catalog API: медиа у оферов (images/videos) и primary_image у продуктов
+  task_ref: PLAN-CORE-077
   depends_on: []
   produces: []
   acceptance: []
@@ -14,9 +14,9 @@ step:
 
 ```yaml
 step:
-  id: PLAN-CORE-076
-  title: Медиа: attach/delete, GC неиспользуемых, ресайз воркер
-  task_ref: PLAN-CORE-076
+  id: PLAN-CORE-078
+  title: Демоданные: импорт товаров/цен/картинок из fakestoreapi.com
+  task_ref: PLAN-CORE-078
   depends_on: []
   produces: []
   acceptance: []
