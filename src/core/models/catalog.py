@@ -25,9 +25,10 @@ class ProductPublic(BaseModel):
     id: str = Field(description="ID продукта")
     external_id: Optional[str] = Field(default=None, description="Внешний ID")
     title: str = Field(description="Название")
+    brand: Optional[str] = Field(default=None, description="Бренд")
+    category: Optional[str] = Field(default=None, description="Категория")
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     min_price: Optional[Money] = Field(default=None, description="Минимальная цена")
-    images: List[str] = Field(default_factory=list, description="Список URL изображений")
     primary_image_url: Optional[str] = Field(default=None, description="URL основного изображения")
 
 
@@ -38,3 +39,5 @@ class OfferPublic(BaseModel):
     sku: str = Field(description="SKU")
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     price: Optional[Price] = Field(default=None, description="Цена")
+    images: List[str] = Field(default_factory=list, description="Список URL изображений варианта")
+    videos: List[str] = Field(default_factory=list, description="Список URL видео (YouTube/Vimeo)")

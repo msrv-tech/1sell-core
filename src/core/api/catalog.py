@@ -2,14 +2,28 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from sqlalchemy import MetaData, Table, select, func
+import hashlib
+import json
 
 from ..db import session_scope
 from ..models.catalog import ProductPublic, OfferPublic, Money, Price
 
 
 router = APIRouter(tags=["catalog"])  # публичные ручки каталога
+
+
+def _generate_etag(data: list) -> str:
+    """Генерирует ETag для списка данных"""
+    content = json.dumps(data, sort_keys=True, default=str)
+    return hashlib.md5(content.encode()).hexdigest()
+
+
+def _set_cache_headers(response: Response, etag: str):
+    """Устанавливает заголовки кеширования"""
+    response.headers["Cache-Control"] = "public, max-age=60"
+    response.headers["ETag"] = f'"{etag}"'
 
 
 @router.get(
@@ -21,7 +35,7 @@ router = APIRouter(tags=["catalog"])  # публичные ручки катал
     ),
     response_model=list[ProductPublic],
 )
-def list_catalog_products(q: Optional[str] = Query(default=None)) -> list[ProductPublic]:
+def list_catalog_products(q: Optional[str] = Query(default=None), response: Response = None) -> list[ProductPublic]:
     md = MetaData()
     with session_scope() as s:
         t_products = Table("products", md, autoload_with=s.bind)
@@ -62,7 +76,7 @@ def list_catalog_products(q: Optional[str] = Query(default=None)) -> list[Produc
                     currency=min_price_row[1] or "RUB"
                 )
             
-            # Обрабатываем изображения
+            # Обрабатываем изображения для primary_image_url
             images = product_data.get("images", [])
             if isinstance(images, str):
                 # Если images - это строка (JSON), парсим её
@@ -77,15 +91,20 @@ def list_catalog_products(q: Optional[str] = Query(default=None)) -> list[Produc
             # Определяем primary_image_url (первое изображение)
             primary_image_url = images[0] if images else None
             
-            # Удаляем images из product_data, чтобы избежать дублирования
-            product_data_clean = {k: v for k, v in product_data.items() if k != "images"}
+            # Удаляем поля, которые не нужны в ProductPublic
+            fields_to_remove = ["images"]
+            product_data_clean = {k: v for k, v in product_data.items() if k not in fields_to_remove}
             
             result.append(ProductPublic(
                 **product_data_clean,
                 min_price=min_price,
-                images=images,
                 primary_image_url=primary_image_url
             ))
+            
+        # Устанавливаем заголовки кеширования
+        if response:
+            etag = _generate_etag([item.model_dump() for item in result])
+            _set_cache_headers(response, etag)
             
         return result
 
@@ -99,7 +118,7 @@ def list_catalog_products(q: Optional[str] = Query(default=None)) -> list[Produc
     ),
     response_model=list[OfferPublic],
 )
-def list_catalog_offers(product_id: Optional[str] = Query(default=None)) -> list[OfferPublic]:
+def list_catalog_offers(product_id: Optional[str] = Query(default=None), response: Response = None) -> list[OfferPublic]:
     md = MetaData()
     with session_scope() as s:
         t_offers = Table("offers", md, autoload_with=s.bind)
@@ -132,15 +151,44 @@ def list_catalog_offers(product_id: Optional[str] = Query(default=None)) -> list
                     updated_at=offer_data.get("updated_at")
                 )
             
-            # Удаляем поля цены из данных предложения
-            price_fields = ["price_type", "amount", "currency"]
-            for field in price_fields:
+            # Обрабатываем изображения
+            images = offer_data.get("images", [])
+            if isinstance(images, str):
+                try:
+                    import json
+                    images = json.loads(images) if images else []
+                except (json.JSONDecodeError, TypeError):
+                    images = []
+            elif not isinstance(images, list):
+                images = []
+            
+            # Обрабатываем видео
+            videos = offer_data.get("videos", [])
+            if isinstance(videos, str):
+                try:
+                    import json
+                    videos = json.loads(videos) if videos else []
+                except (json.JSONDecodeError, TypeError):
+                    videos = []
+            elif not isinstance(videos, list):
+                videos = []
+            
+            # Удаляем поля цены и медиа из данных предложения
+            fields_to_remove = ["price_type", "amount", "currency", "images", "videos"]
+            for field in fields_to_remove:
                 offer_data.pop(field, None)
             
             result.append(OfferPublic(
                 **offer_data,
-                price=price
+                price=price,
+                images=images,
+                videos=videos
             ))
+            
+        # Устанавливаем заголовки кеширования
+        if response:
+            etag = _generate_etag([item.model_dump() for item in result])
+            _set_cache_headers(response, etag)
             
         return result
 
