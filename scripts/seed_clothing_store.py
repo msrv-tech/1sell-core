@@ -33,6 +33,9 @@ class ClothingStoreSeeder:
     
     def __init__(self):
         self.stats = {
+            "product_types_created": 0,
+            "attribute_definitions_created": 0,
+            "variant_axes_created": 0,
             "products_created": 0,
             "offers_created": 0,
             "prices_created": 0,
@@ -52,14 +55,14 @@ class ClothingStoreSeeder:
                 "description": "Классические прямые джинсы из качественного денима. Удобная посадка и долговечность.",
                 "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"],
                 "offers": [
-                    {"sku": "MJ001-32-BLUE", "size": "32", "color": "Синий", "price": 2999, "stock": 15, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-32-BLACK", "size": "32", "color": "Черный", "price": 2999, "stock": 12, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
-                    {"sku": "MJ001-34-BLUE", "size": "34", "color": "Синий", "price": 2999, "stock": 20, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-34-BLACK", "size": "34", "color": "Черный", "price": 2999, "stock": 18, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
-                    {"sku": "MJ001-36-BLUE", "size": "36", "color": "Синий", "price": 2999, "stock": 18, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-36-BLACK", "size": "36", "color": "Черный", "price": 2999, "stock": 15, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
-                    {"sku": "MJ001-38-BLUE", "size": "38", "color": "Синий", "price": 2999, "stock": 12, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-38-BLACK", "size": "38", "color": "Черный", "price": 2999, "stock": 10, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
+                    {"sku": "MJ001-32-Синий", "size": "32", "color": "Синий", "price": 2999, "stock": 15, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MJ001-32-Черный", "size": "32", "color": "Черный", "price": 2999, "stock": 12, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
+                    {"sku": "MJ001-34-Синий", "size": "34", "color": "Синий", "price": 2999, "stock": 20, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MJ001-34-Черный", "size": "34", "color": "Черный", "price": 2999, "stock": 18, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
+                    {"sku": "MJ001-36-Синий", "size": "36", "color": "Синий", "price": 2999, "stock": 18, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MJ001-36-Черный", "size": "36", "color": "Черный", "price": 2999, "stock": 15, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
+                    {"sku": "MJ001-38-Синий", "size": "38", "color": "Синий", "price": 2999, "stock": 12, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MJ001-38-Черный", "size": "38", "color": "Черный", "price": 2999, "stock": 10, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
                 ]
             },
             {
@@ -86,15 +89,15 @@ class ClothingStoreSeeder:
                 "description": "Уютная толстовка из мягкого хлопка. Идеальна для прохладной погоды.",
                 "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"],
                 "offers": [
-                    {"sku": "MH003-M-GRAY", "size": "M", "color": "Серый", "price": 2499, "stock": 22, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
-                    {"sku": "MH003-M-BLACK", "size": "M", "color": "Черный", "price": 2499, "stock": 20, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
-                    {"sku": "MH003-M-NAVY", "size": "M", "color": "Темно-синий", "price": 2499, "stock": 18, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MH003-L-GRAY", "size": "L", "color": "Серый", "price": 2499, "stock": 25, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
-                    {"sku": "MH003-L-BLACK", "size": "L", "color": "Черный", "price": 2499, "stock": 23, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
-                    {"sku": "MH003-L-NAVY", "size": "L", "color": "Темно-синий", "price": 2499, "stock": 21, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MH003-XL-GRAY", "size": "XL", "color": "Серый", "price": 2499, "stock": 18, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
-                    {"sku": "MH003-XL-BLACK", "size": "XL", "color": "Черный", "price": 2499, "stock": 16, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
-                    {"sku": "MH003-XL-NAVY", "size": "XL", "color": "Темно-синий", "price": 2499, "stock": 14, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MH003-M-Серый", "size": "M", "color": "Серый", "price": 2499, "stock": 22, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
+                    {"sku": "MH003-M-Черный", "size": "M", "color": "Черный", "price": 2499, "stock": 20, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
+                    {"sku": "MH003-M-Темно-синий", "size": "M", "color": "Темно-синий", "price": 2499, "stock": 18, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MH003-L-Серый", "size": "L", "color": "Серый", "price": 2499, "stock": 25, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
+                    {"sku": "MH003-L-Черный", "size": "L", "color": "Черный", "price": 2499, "stock": 23, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
+                    {"sku": "MH003-L-Темно-синий", "size": "L", "color": "Темно-синий", "price": 2499, "stock": 21, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MH003-XL-Серый", "size": "XL", "color": "Серый", "price": 2499, "stock": 18, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
+                    {"sku": "MH003-XL-Черный", "size": "XL", "color": "Черный", "price": 2499, "stock": 16, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
+                    {"sku": "MH003-XL-Темно-синий", "size": "XL", "color": "Темно-синий", "price": 2499, "stock": 14, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
                 ]
             },
             
@@ -211,6 +214,229 @@ class ClothingStoreSeeder:
                 ]
             },
         ]
+        
+        # Демо данные для типов продуктов
+        self.product_types_data = [
+            {
+                "id": "clothing",
+                "code": "clothing",
+                "title": "Одежда",
+                "attribute_definitions": [
+                    {
+                        "code": "brand",
+                        "scope": "product",
+                        "type": "string",
+                        "title": "Бренд",
+                        "required": False,
+                        "facetable": True
+                    },
+                    {
+                        "code": "category",
+                        "scope": "product", 
+                        "type": "enum",
+                        "title": "Категория",
+                        "required": True,
+                        "facetable": True,
+                        "enum_values": ["Мужская одежда", "Женская одежда", "Детская одежда"]
+                    },
+                    {
+                        "code": "material",
+                        "scope": "product",
+                        "type": "enum",
+                        "title": "Материал",
+                        "required": False,
+                        "facetable": True,
+                        "enum_values": ["Хлопок", "Деним", "Шелк", "Лен", "Полиэстер"]
+                    },
+                    {
+                        "code": "color",
+                        "scope": "offer",
+                        "type": "enum",
+                        "title": "Цвет",
+                        "required": True,
+                        "facetable": True,
+                        "enum_values": ["Синий", "Черный", "Серый", "Темно-синий", "Белый", "Красный"]
+                    },
+                    {
+                        "code": "size",
+                        "scope": "offer",
+                        "type": "enum",
+                        "title": "Размер",
+                        "required": True,
+                        "facetable": True,
+                        "enum_values": ["XS", "S", "M", "L", "XL", "26", "28", "30", "32", "34", "36", "38", "40", "41", "42", "43", "44", "104", "110", "116", "122"]
+                    }
+                ],
+                "variant_axes": ["color", "size"]
+            },
+            {
+                "id": "shoes",
+                "code": "shoes", 
+                "title": "Обувь",
+                "attribute_definitions": [
+                    {
+                        "code": "brand",
+                        "scope": "product",
+                        "type": "string",
+                        "title": "Бренд",
+                        "required": False,
+                        "facetable": True
+                    },
+                    {
+                        "code": "category",
+                        "scope": "product",
+                        "type": "enum", 
+                        "title": "Категория",
+                        "required": True,
+                        "facetable": True,
+                        "enum_values": ["Обувь"]
+                    },
+                    {
+                        "code": "shoe_type",
+                        "scope": "product",
+                        "type": "enum",
+                        "title": "Тип обуви",
+                        "required": False,
+                        "facetable": True,
+                        "enum_values": ["Кроссовки", "Туфли", "Сапоги", "Ботинки", "Сандалии"]
+                    },
+                    {
+                        "code": "color",
+                        "scope": "offer",
+                        "type": "enum",
+                        "title": "Цвет",
+                        "required": True,
+                        "facetable": True,
+                        "enum_values": ["Черный", "Белый", "Коричневый", "Серый", "Синий"]
+                    },
+                    {
+                        "code": "size",
+                        "scope": "offer",
+                        "type": "number",
+                        "title": "Размер",
+                        "required": True,
+                        "facetable": True,
+                        "unit": "EU"
+                    }
+                ],
+                "variant_axes": ["color", "size"]
+            }
+        ]
+    
+    def seed_product_types(self):
+        """Создает демо данные типов продуктов"""
+        logger.info("Начинаем создание типов продуктов...")
+        
+        with session_scope() as s:
+            md = MetaData()
+            t_product_types = Table("product_types", md, autoload_with=s.bind)
+            t_attribute_definitions = Table("attribute_definitions", md, autoload_with=s.bind)
+            t_variant_axes = Table("product_type_variant_axes", md, autoload_with=s.bind)
+            
+            for product_type_data in self.product_types_data:
+                try:
+                    product_type_id = product_type_data["id"]
+                    
+                    # Создаем тип продукта
+                    product_type_record = {
+                        "id": product_type_id,
+                        "code": product_type_data["code"],
+                        "title": product_type_data["title"],
+                        "created_at": datetime.now(timezone.utc),
+                        "updated_at": datetime.now(timezone.utc)
+                    }
+                    
+                    s.execute(t_product_types.insert().values(**product_type_record))
+                    self.stats["product_types_created"] += 1
+                    logger.info(f"Создан тип продукта: {product_type_data['title']}")
+                    
+                    # Создаем определения атрибутов
+                    for attr_data in product_type_data["attribute_definitions"]:
+                        attr_id = f"{product_type_id}_{attr_data['code']}"
+                        attr_record = {
+                            "id": attr_id,
+                            "product_type_id": product_type_id,
+                            "code": attr_data["code"],
+                            "scope": attr_data["scope"],
+                            "type": attr_data["type"],
+                            "title": attr_data.get("title"),
+                            "required": attr_data.get("required", False),
+                            "facetable": attr_data.get("facetable", False),
+                            "unit": attr_data.get("unit"),
+                            "enum_values": json.dumps(attr_data.get("enum_values")) if attr_data.get("enum_values") else None,
+                            "created_at": datetime.now(timezone.utc),
+                            "updated_at": datetime.now(timezone.utc)
+                        }
+                        
+                        s.execute(t_attribute_definitions.insert().values(**attr_record))
+                        self.stats["attribute_definitions_created"] += 1
+                        logger.info(f"  Создан атрибут: {attr_data['code']} ({attr_data['scope']})")
+                    
+                    # Создаем оси вариантов
+                    for variant_axis in product_type_data["variant_axes"]:
+                        axis_id = f"{product_type_id}_{variant_axis}"
+                        axis_record = {
+                            "id": axis_id,
+                            "product_type_id": product_type_id,
+                            "attribute_code": variant_axis,
+                            "created_at": datetime.now(timezone.utc)
+                        }
+                        
+                        s.execute(t_variant_axes.insert().values(**axis_record))
+                        self.stats["variant_axes_created"] += 1
+                        logger.info(f"  Создана ось вариантов: {variant_axis}")
+                    
+                except Exception as e:
+                    logger.error(f"Ошибка при создании типа продукта {product_type_data['title']}: {e}")
+                    self.stats["errors"] += 1
+                    continue
+            
+            # Коммитим все изменения
+            s.commit()
+            logger.info("Все типы продуктов успешно созданы!")
+    
+    def link_products_to_types(self):
+        """Привязывает продукты к типам на основе категорий"""
+        logger.info("Начинаем привязку продуктов к типам...")
+        
+        with session_scope() as s:
+            md = MetaData()
+            t_products = Table("products", md, autoload_with=s.bind)
+            
+            # Маппинг категорий на типы продуктов
+            category_to_type_mapping = {
+                "Мужская одежда": "clothing",
+                "Женская одежда": "clothing", 
+                "Детская одежда": "clothing",
+                "Обувь": "shoes"
+            }
+            
+            for category, product_type_id in category_to_type_mapping.items():
+                try:
+                    # Обновляем продукты с данной категорией
+                    from sqlalchemy import update
+                    update_stmt = (
+                        update(t_products)
+                        .where(t_products.c.category == category)
+                        .values(
+                            product_type_id=product_type_id,
+                            updated_at=datetime.now(timezone.utc)
+                        )
+                    )
+                    
+                    result = s.execute(update_stmt)
+                    updated_count = result.rowcount
+                    
+                    logger.info(f"Привязано {updated_count} продуктов категории '{category}' к типу '{product_type_id}'")
+                    
+                except Exception as e:
+                    logger.error(f"Ошибка при привязке категории {category}: {e}")
+                    self.stats["errors"] += 1
+                    continue
+            
+            # Коммитим все изменения
+            s.commit()
+            logger.info("Привязка продуктов к типам завершена!")
     
     def seed_clothing_store(self):
         """Создает демо данные для магазина одежды"""
@@ -296,6 +522,9 @@ class ClothingStoreSeeder:
     def print_stats(self):
         """Выводит статистику создания"""
         logger.info("=== СТАТИСТИКА СОЗДАНИЯ ДЕМО ДАННЫХ ===")
+        logger.info(f"Типов продуктов создано: {self.stats['product_types_created']}")
+        logger.info(f"Определений атрибутов создано: {self.stats['attribute_definitions_created']}")
+        logger.info(f"Осей вариантов создано: {self.stats['variant_axes_created']}")
         logger.info(f"Продуктов создано: {self.stats['products_created']}")
         logger.info(f"Оферов создано: {self.stats['offers_created']}")
         logger.info(f"Цен создано: {self.stats['prices_created']}")
@@ -310,11 +539,21 @@ def main():
         logger.info("👕 Создание демо данных для магазина одежды")
         
         seeder = ClothingStoreSeeder()
+        
+        # Создаем типы продуктов и атрибуты
+        seeder.seed_product_types()
+        
+        # Создаем товары и оферы
         seeder.seed_clothing_store()
+        
+        # Привязываем продукты к типам
+        seeder.link_products_to_types()
+        
         seeder.print_stats()
         
         logger.info("✅ Демо данные созданы успешно!")
         logger.info("Теперь в магазине есть разнообразная одежда для мужчин, женщин и детей.")
+        logger.info("Доступны типы продуктов с атрибутами и фасеты для фильтрации.")
         return 0
         
     except Exception as e:
