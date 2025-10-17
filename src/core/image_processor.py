@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Tuple
 from PIL import Image, ImageOps
-import io
 
 logger = logging.getLogger(__name__)
 

@@ -2,7 +2,6 @@
 Тесты для эндпоинта /catalog/facets с поддержкой фильтрации
 """
 
-import pytest
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app

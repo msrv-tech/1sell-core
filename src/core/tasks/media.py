@@ -3,15 +3,14 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict
 from urllib.parse import urlparse
 
 from ..celery_app import celery_app
 from ..image_processor import image_processor
-from ..media_client import get_media_client
 from ..media_config import media_config
 from ..db import session_scope
-from sqlalchemy import MetaData, Table, text
+from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
@@ -122,8 +121,6 @@ def process_product_images(product_id: str) -> Dict[str, any]:
         errors = []
         
         with session_scope() as s:
-            md = MetaData()
-            t_products = Table("products", md, autoload_with=s.bind)
             
             # Получаем изображения продукта
             product_row = s.execute(
@@ -207,13 +204,10 @@ def batch_resize_images(entity_type: str = "product", limit: int = 10) -> Dict[s
         errors = []
         
         with session_scope() as s:
-            md = MetaData()
             
             if entity_type == "product":
-                t_entities = Table("products", md, autoload_with=s.bind)
                 entity_id_col = "id"
             elif entity_type == "offer":
-                t_entities = Table("offers", md, autoload_with=s.bind)
                 entity_id_col = "id"
             else:
                 return {
@@ -234,12 +228,11 @@ def batch_resize_images(entity_type: str = "product", limit: int = 10) -> Dict[s
             
             for entity_row in entities:
                 entity_id = entity_row[0]
-                images_data = entity_row[1]
                 
                 try:
                     # Запускаем обработку изображений для сущности
                     if entity_type == "product":
-                        result = process_product_images.delay(entity_id)
+                        process_product_images.delay(entity_id)
                     else:
                         # Для offers пока не реализовано
                         continue

@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Header, Request
+from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field
 
 from ..media_client import get_media_client
-from ..media_config import media_config
 
 
 router = APIRouter(prefix="/admin/media", tags=["admin", "media"])

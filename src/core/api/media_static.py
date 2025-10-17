@@ -1,9 +1,7 @@
 """Статический endpoint для медиа файлов"""
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 

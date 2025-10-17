@@ -1,9 +1,8 @@
 """Локальный клиент для медиа"""
 from __future__ import annotations
 
-import os
 import mimetypes
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any
 from urllib.parse import urljoin

@@ -1,8 +1,6 @@
 """S3/MinIO клиент для медиа"""
 from __future__ import annotations
 
-import os
-from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 from urllib.parse import urljoin
 

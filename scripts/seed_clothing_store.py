@@ -10,15 +10,13 @@ import logging
 import sys
 import os
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
 
 # Добавляем путь к проекту
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from sqlalchemy import MetaData, Table, insert, delete, select, update
+from sqlalchemy import MetaData, Table, insert, delete
 
 from src.core.db import session_scope
-from src.core.media_config import media_config
 from src.core.media_client import get_media_client
 
 # Настройка логирования
@@ -717,7 +715,6 @@ class ClothingStoreSeeder:
             t_offers = Table("offers", md, autoload_with=s.bind)
             t_prices = Table("prices", md, autoload_with=s.bind)
             t_stocks = Table("stocks", md, autoload_with=s.bind)
-            t_categories = Table("categories", md, autoload_with=s.bind)
             
             # Маппинг старых строковых категорий на новые ID
             category_mapping = {

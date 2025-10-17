@@ -2,7 +2,6 @@
 Тесты для иерархических категорий
 """
 
-import pytest
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app

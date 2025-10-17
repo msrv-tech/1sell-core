@@ -1,13 +1,12 @@
 """Универсальный медиа клиент"""
 from __future__ import annotations
 
-import os
 import uuid
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, Union
+from datetime import datetime
+from typing import Optional, Dict, Any
 from pathlib import Path
 
-from .media_config import media_config, MediaBackend
+from .media_config import media_config
 from .s3_client import get_s3_client, S3MediaClient
 from .local_client import get_local_client, LocalMediaClient
 

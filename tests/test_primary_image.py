@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import json
-import pytest
 from fastapi.testclient import TestClient
 from src.core.app import create_app
 from src.core.db import session_scope
-from sqlalchemy import MetaData, Table, text
+from sqlalchemy import MetaData, Table
 
 client = TestClient(create_app())
 

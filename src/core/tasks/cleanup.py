@@ -145,7 +145,6 @@ def cleanup_orphaned_media() -> dict:
         with session_scope() as s:
             md = MetaData()
             # Получаем все URL медиа из продуктов
-            t_products = Table("products", md, autoload_with=s.bind)
             product_media_urls = set()
             
             product_rows = s.execute(
@@ -182,7 +181,6 @@ def cleanup_orphaned_media() -> dict:
         # Получаем список всех объектов в хранилище
         # Для локального хранилища - сканируем файловую систему
         if media_config.is_local_backend():
-            import os
             from pathlib import Path
             
             media_path = Path(media_config.local_path)

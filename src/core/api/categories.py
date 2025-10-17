@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Query, Depends
-from sqlalchemy import MetaData, Table, select, func, and_, or_
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import MetaData, Table, select, func
 
 from ..db import session_scope
 from ..models.categories import (
     CategoryPublic, 
-    CategoryCreate, 
-    CategoryUpdate,
     CategoryTreeResponse,
     CategoryTreeNode,
     CategoryBreadcrumbsResponse,
@@ -39,7 +37,7 @@ def get_category_tree(
         # Получаем все категории
         categories_stmt = select(t_categories)
         if not include_inactive:
-            categories_stmt = categories_stmt.where(t_categories.c.is_active == True)
+            categories_stmt = categories_stmt.where(t_categories.c.is_active)
         categories_stmt = categories_stmt.order_by(t_categories.c.level, t_categories.c.sort_order, t_categories.c.title)
         
         categories_rows = s.execute(categories_stmt).mappings().all()

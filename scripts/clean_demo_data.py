@@ -8,12 +8,11 @@
 import logging
 import sys
 import os
-from datetime import datetime, timezone
 
 # Добавляем путь к проекту
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from sqlalchemy import MetaData, Table, delete, text
+from sqlalchemy import MetaData, Table, delete
 
 from src.core.db import session_scope
 

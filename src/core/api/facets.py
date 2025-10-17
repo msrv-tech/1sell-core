@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Optional, Dict, List
+from typing import Optional
 from fastapi import APIRouter, Query
-from sqlalchemy import MetaData, Table, select, func, text, or_
+from sqlalchemy import MetaData, Table, select, func, or_
 import json
 
 from ..db import session_scope
@@ -93,7 +93,7 @@ def list_facets(
         facetable_attrs_stmt = (
             select(t_attribute_definitions)
             .where(t_attribute_definitions.c.scope == "offer")
-            .where(t_attribute_definitions.c.facetable == True)
+            .where(t_attribute_definitions.c.facetable)
         )
         facetable_attrs_rows = s.execute(facetable_attrs_stmt).mappings().all()
         
