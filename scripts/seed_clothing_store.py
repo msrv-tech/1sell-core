@@ -15,10 +15,11 @@ from typing import Dict, List, Optional
 # Добавляем путь к проекту
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from sqlalchemy import MetaData, Table, insert
+from sqlalchemy import MetaData, Table, insert, delete, select, update
 
 from src.core.db import session_scope
 from src.core.media_config import media_config
+from src.core.media_client import get_media_client
 
 # Настройка логирования
 logging.basicConfig(
@@ -53,16 +54,16 @@ class ClothingStoreSeeder:
                 "category": "Мужская одежда",
                 "brand": "DenimCo",
                 "description": "Классические прямые джинсы из качественного денима. Удобная посадка и долговечность.",
-                "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"],
+                "images": [],
                 "offers": [
-                    {"sku": "MJ001-32-Синий", "size": "32", "color": "Синий", "price": 2999, "stock": 15, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-32-Черный", "size": "32", "color": "Черный", "price": 2999, "stock": 12, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
-                    {"sku": "MJ001-34-Синий", "size": "34", "color": "Синий", "price": 2999, "stock": 20, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-34-Черный", "size": "34", "color": "Черный", "price": 2999, "stock": 18, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
-                    {"sku": "MJ001-36-Синий", "size": "36", "color": "Синий", "price": 2999, "stock": 18, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-36-Черный", "size": "36", "color": "Черный", "price": 2999, "stock": 15, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
-                    {"sku": "MJ001-38-Синий", "size": "38", "color": "Синий", "price": 2999, "stock": 12, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MJ001-38-Черный", "size": "38", "color": "Черный", "price": 2999, "stock": 10, "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"]},
+                    {"sku": "MJ001-32-Синий", "size": "32", "color": "Синий", "price": 2999, "stock": 15, "images": []},
+                    {"sku": "MJ001-32-Черный", "size": "32", "color": "Черный", "price": 2999, "stock": 12, "images": []},
+                    {"sku": "MJ001-34-Синий", "size": "34", "color": "Синий", "price": 2999, "stock": 20, "images": []},
+                    {"sku": "MJ001-34-Черный", "size": "34", "color": "Черный", "price": 2999, "stock": 18, "images": []},
+                    {"sku": "MJ001-36-Синий", "size": "36", "color": "Синий", "price": 2999, "stock": 18, "images": []},
+                    {"sku": "MJ001-36-Черный", "size": "36", "color": "Черный", "price": 2999, "stock": 15, "images": []},
+                    {"sku": "MJ001-38-Синий", "size": "38", "color": "Синий", "price": 2999, "stock": 12, "images": []},
+                    {"sku": "MJ001-38-Черный", "size": "38", "color": "Черный", "price": 2999, "stock": 10, "images": []},
                 ]
             },
             {
@@ -72,7 +73,7 @@ class ClothingStoreSeeder:
                 "category": "Мужская одежда",
                 "brand": "ShirtMaster",
                 "description": "Хлопковая рубашка для повседневной носки. Классический крой и комфорт.",
-                "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "MS002-S", "size": "S", "price": 1899, "stock": 25},
                     {"sku": "MS002-M", "size": "M", "price": 1899, "stock": 30},
@@ -87,17 +88,17 @@ class ClothingStoreSeeder:
                 "category": "Мужская одежда",
                 "brand": "ComfortWear",
                 "description": "Уютная толстовка из мягкого хлопка. Идеальна для прохладной погоды.",
-                "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"],
+                "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png"],
                 "offers": [
-                    {"sku": "MH003-M-Серый", "size": "M", "color": "Серый", "price": 2499, "stock": 22, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
-                    {"sku": "MH003-M-Черный", "size": "M", "color": "Черный", "price": 2499, "stock": 20, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
-                    {"sku": "MH003-M-Темно-синий", "size": "M", "color": "Темно-синий", "price": 2499, "stock": 18, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MH003-L-Серый", "size": "L", "color": "Серый", "price": 2499, "stock": 25, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
-                    {"sku": "MH003-L-Черный", "size": "L", "color": "Черный", "price": 2499, "stock": 23, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
-                    {"sku": "MH003-L-Темно-синий", "size": "L", "color": "Темно-синий", "price": 2499, "stock": 21, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
-                    {"sku": "MH003-XL-Серый", "size": "XL", "color": "Серый", "price": 2499, "stock": 18, "images": ["https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500"]},
-                    {"sku": "MH003-XL-Черный", "size": "XL", "color": "Черный", "price": 2499, "stock": 16, "images": ["https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500"]},
-                    {"sku": "MH003-XL-Темно-синий", "size": "XL", "color": "Темно-синий", "price": 2499, "stock": 14, "images": ["https://images.unsplash.com/photo-1542272604-787c3835535d?w=500"]},
+                    {"sku": "MH003-M-Серый", "size": "M", "color": "Серый", "price": 2499, "stock": 22, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/317de42305be49eebd4a958cf952961c.png"]},
+                    {"sku": "MH003-M-Черный", "size": "M", "color": "Черный", "price": 2499, "stock": 20, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png", "https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/6fc2ca12c9f947409c349d460d9d6866.png"]},
+                    {"sku": "MH003-M-Темно-синий", "size": "M", "color": "Темно-синий", "price": 2499, "stock": 18, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png"]},
+                    {"sku": "MH003-L-Серый", "size": "L", "color": "Серый", "price": 2499, "stock": 25, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/317de42305be49eebd4a958cf952961c.png"]},
+                    {"sku": "MH003-L-Черный", "size": "L", "color": "Черный", "price": 2499, "stock": 23, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png", "https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/6fc2ca12c9f947409c349d460d9d6866.png"]},
+                    {"sku": "MH003-L-Темно-синий", "size": "L", "color": "Темно-синий", "price": 2499, "stock": 21, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png"]},
+                    {"sku": "MH003-XL-Серый", "size": "XL", "color": "Серый", "price": 2499, "stock": 18, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/317de42305be49eebd4a958cf952961c.png"]},
+                    {"sku": "MH003-XL-Черный", "size": "XL", "color": "Черный", "price": 2499, "stock": 16, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png", "https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/6fc2ca12c9f947409c349d460d9d6866.png"]},
+                    {"sku": "MH003-XL-Темно-синий", "size": "XL", "color": "Темно-синий", "price": 2499, "stock": 14, "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png"]},
                 ]
             },
             
@@ -109,7 +110,7 @@ class ClothingStoreSeeder:
                 "category": "Женская одежда",
                 "brand": "SummerStyle",
                 "description": "Легкое летнее платье из натурального льна. Элегантный крой и комфорт.",
-                "images": ["https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "WD001-XS", "size": "XS", "price": 3299, "stock": 15},
                     {"sku": "WD001-S", "size": "S", "price": 3299, "stock": 20},
@@ -124,7 +125,7 @@ class ClothingStoreSeeder:
                 "category": "Женская одежда",
                 "brand": "FitDenim",
                 "description": "Облегающие джинсы с завышенной талией. Подчеркивают фигуру и удобны в носке.",
-                "images": ["https://images.unsplash.com/photo-1541099649105-f69ad21f3246?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "WJ002-26", "size": "26", "price": 2799, "stock": 20},
                     {"sku": "WJ002-28", "size": "28", "price": 2799, "stock": 25},
@@ -139,7 +140,7 @@ class ClothingStoreSeeder:
                 "category": "Женская одежда",
                 "brand": "ElegantStyle",
                 "description": "Элегантная блузка из качественного шелка. Подходит для офиса и особых случаев.",
-                "images": ["https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "WB003-XS", "size": "XS", "price": 2199, "stock": 12},
                     {"sku": "WB003-S", "size": "S", "price": 2199, "stock": 18},
@@ -156,7 +157,7 @@ class ClothingStoreSeeder:
                 "category": "Детская одежда",
                 "brand": "KidsComfort",
                 "description": "Мягкая футболка из 100% хлопка для детей. Безопасные красители и удобная посадка.",
-                "images": ["https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "KT001-104", "size": "104", "price": 899, "stock": 30},
                     {"sku": "KT001-110", "size": "110", "price": 899, "stock": 35},
@@ -171,7 +172,7 @@ class ClothingStoreSeeder:
                 "category": "Детская одежда",
                 "brand": "KidsDenim",
                 "description": "Прочные джинсы для активных детей. Усиленные колени и удобная посадка.",
-                "images": ["https://images.unsplash.com/photo-1506629905607-3a4b4b0b0b0b?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "KJ002-104", "size": "104", "price": 1299, "stock": 25},
                     {"sku": "KJ002-110", "size": "110", "price": 1299, "stock": 30},
@@ -188,7 +189,7 @@ class ClothingStoreSeeder:
                 "category": "Обувь",
                 "brand": "SportMax",
                 "description": "Удобные кроссовки для повседневной носки. Амортизация и поддержка стопы.",
-                "images": ["https://images.unsplash.com/photo-1549298916-b41d501d3772?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "MSN001-40", "size": "40", "price": 4599, "stock": 15},
                     {"sku": "MSN001-41", "size": "41", "price": 4599, "stock": 20},
@@ -204,7 +205,7 @@ class ClothingStoreSeeder:
                 "category": "Обувь",
                 "brand": "ElegantShoes",
                 "description": "Элегантные туфли на среднем каблуке. Удобные для длительной носки.",
-                "images": ["https://images.unsplash.com/photo-1543163521-1bf539c55dd2?w=500"],
+                "images": [],
                 "offers": [
                     {"sku": "WH001-35", "size": "35", "price": 3899, "stock": 12},
                     {"sku": "WH001-36", "size": "36", "price": 3899, "stock": 18},
@@ -322,6 +323,44 @@ class ClothingStoreSeeder:
                 "variant_axes": ["color", "size"]
             }
         ]
+        
+        # Инициализируем media client
+        self.media_client = get_media_client()
+    
+    def clean_demo_data(self):
+        """Очищает только товары в базе данных перед наполнением"""
+        logger.info("🧹 Очистка товаров в базе данных")
+        
+        with session_scope() as s:
+            md = MetaData()
+            md.reflect(bind=s.bind)
+            
+            # Определяем таблицы товаров в порядке зависимостей (от зависимых к основным)
+            tables_to_delete = [
+                "cart_items",
+                "order_items", 
+                "prices",
+                "stocks",
+                "offers",
+                "products",
+            ]
+            
+            for table_name in tables_to_delete:
+                if table_name in md.tables:
+                    table = md.tables[table_name]
+                    logger.info(f"Удаляем {table_name}...")
+                    try:
+                        result = s.execute(delete(table))
+                        deleted_count = result.rowcount
+                        logger.info(f"Удалено {table_name}: {deleted_count}")
+                    except Exception as e:
+                        logger.error(f"Ошибка при удалении из таблицы {table_name}: {e}")
+                        self.stats["errors"] += 1
+                else:
+                    logger.warning(f"Таблица {table_name} не найдена в базе данных. Пропускаем.")
+            
+            s.commit()
+            logger.info("Товары в базе данных успешно очищены!")
     
     def seed_product_types(self):
         """Создает демо данные типов продуктов"""
@@ -451,15 +490,22 @@ class ClothingStoreSeeder:
             
             for product_data in self.clothing_data:
                 try:
-                    # Создаем продукт
+                    # Обрабатываем изображения для текущего товара
                     product_id = product_data["id"]
+                    product_images = product_data.get("images", [])
+                    
+                    # Логируем для худи
+                    if product_id == "mens-hoodie":
+                        logger.info(f"Привязано {len(product_images)} изображений к продукту {product_id}")
+                    
+                    # Создаем продукт
                     product_record = {
                         "id": product_id,
                         "external_id": product_data["external_id"],
                         "title": product_data["title"],
                         "category": product_data["category"],
                         "brand": product_data["brand"],
-                        "images": json.dumps(product_data["images"]),
+                        "images": json.dumps(product_images),
                         "updated_at": datetime.now(timezone.utc)
                     }
                     
@@ -470,8 +516,14 @@ class ClothingStoreSeeder:
                     # Создаем оферы для продукта
                     for offer_data in product_data["offers"]:
                         offer_id = offer_data["sku"]
-                        # Используем изображения из офера, если есть, иначе из продукта
-                        offer_images = offer_data.get("images", product_data["images"])
+                        
+                        # Обрабатываем изображения для офера
+                        offer_images = offer_data.get("images", [])
+                        
+                        # Логируем количество изображений для худи
+                        if product_id == "mens-hoodie":
+                            logger.info(f"  📦 {offer_id}: {len(offer_images)} изображений")
+                        
                         offer_record = {
                             "id": offer_id,
                             "product_id": product_id,
@@ -540,6 +592,9 @@ def main():
         
         seeder = ClothingStoreSeeder()
         
+        # Очищаем товары в базе данных
+        seeder.clean_demo_data()
+        
         # Создаем типы продуктов и атрибуты
         seeder.seed_product_types()
         
@@ -554,6 +609,7 @@ def main():
         logger.info("✅ Демо данные созданы успешно!")
         logger.info("Теперь в магазине есть разнообразная одежда для мужчин, женщин и детей.")
         logger.info("Доступны типы продуктов с атрибутами и фасеты для фильтрации.")
+        logger.info("Изображения худи загружены на S3, Unsplash ссылки удалены.")
         return 0
         
     except Exception as e:
