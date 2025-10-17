@@ -17,13 +17,17 @@ router = APIRouter(tags=["catalog"])
     summary="Фасеты (бакеты значений) для текущей выборки каталога",
     description=(
         "Возвращает агрегаты для построения фильтров на витрине. "
-        "Не содержит самих сущностей, только значения и счётчики."
+        "Не содержит самих сущностей, только значения и счётчики. "
+        "Поддерживает фильтрацию по категории, поиску, бренду и цене."
     ),
     response_model=FacetsResponse,
 )
 def list_facets(
     category: Optional[str] = Query(default=None, description="Фильтр по категории"),
-    q: Optional[str] = Query(default=None, description="Поисковый запрос")
+    q: Optional[str] = Query(default=None, description="Поисковый запрос"),
+    brand: Optional[str] = Query(default=None, description="Фильтр по бренду"),
+    price_min: Optional[float] = Query(default=None, description="Минимальная цена"),
+    price_max: Optional[float] = Query(default=None, description="Максимальная цена")
 ) -> FacetsResponse:
     """Возвращает фасеты для фильтрации каталога"""
     md = MetaData()
@@ -31,6 +35,7 @@ def list_facets(
     with session_scope() as s:
         t_products = Table("products", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
+        t_prices = Table("prices", md, autoload_with=s.bind)
         t_attribute_definitions = Table("attribute_definitions", md, autoload_with=s.bind)
         
         # Базовый запрос для получения оферов с фильтрацией
@@ -40,12 +45,26 @@ def list_facets(
             .join(t_products, t_offers.c.product_id == t_products.c.id)
         )
         
+        # Добавляем join с ценами если нужна фильтрация по цене
+        if price_min is not None or price_max is not None:
+            base_query = base_query.join(t_prices, t_offers.c.id == t_prices.c.offer_id)
+        
         # Применяем фильтры
         if category:
             base_query = base_query.where(t_products.c.category == category)
         
         if q:
             base_query = base_query.where(t_products.c.title.ilike(f"%{q}%"))
+        
+        if brand:
+            base_query = base_query.where(t_products.c.brand == brand)
+        
+        # Фильтрация по цене
+        if price_min is not None or price_max is not None:
+            if price_min is not None:
+                base_query = base_query.where(t_prices.c.amount >= price_min)
+            if price_max is not None:
+                base_query = base_query.where(t_prices.c.amount <= price_max)
         
         # Получаем все оферы, соответствующие фильтрам
         offers_rows = s.execute(base_query).mappings().all()
@@ -54,15 +73,15 @@ def list_facets(
         if not offer_ids:
             return FacetsResponse(facets={})
         
-        # Получаем все facetable атрибуты уровня offer
+        facets = {}
+        
+        # 1. Фасеты для атрибутов уровня offer (цвет, размер)
         facetable_attrs_stmt = (
             select(t_attribute_definitions)
             .where(t_attribute_definitions.c.scope == "offer")
             .where(t_attribute_definitions.c.facetable == True)
         )
         facetable_attrs_rows = s.execute(facetable_attrs_stmt).mappings().all()
-        
-        facets = {}
         
         for attr_row in facetable_attrs_rows:
             attr_code = attr_row["code"]
@@ -96,8 +115,41 @@ def list_facets(
                 
                 if buckets:
                     facets[attr_code] = buckets
-            
-            # Для других типов атрибутов можно добавить логику позже
-            # Пока что обрабатываем только enum
+        
+        # 2. Фасет для брендов
+        brands_stmt = (
+            select(t_products.c.brand, func.count(t_offers.c.id).label('count'))
+            .select_from(t_offers)
+            .join(t_products, t_offers.c.product_id == t_products.c.id)
+            .where(t_offers.c.id.in_(offer_ids))
+            .where(t_products.c.brand.isnot(None))
+            .group_by(t_products.c.brand)
+            .having(func.count(t_offers.c.id) > 0)
+        )
+        brands_rows = s.execute(brands_stmt).mappings().all()
+        
+        if brands_rows:
+            brand_buckets = []
+            for row in brands_rows:
+                brand_buckets.append(FacetBucket(value=row["brand"], count=row["count"]))
+            facets["brand"] = brand_buckets
+        
+        # 3. Фасет для категорий
+        categories_stmt = (
+            select(t_products.c.category, func.count(t_offers.c.id).label('count'))
+            .select_from(t_offers)
+            .join(t_products, t_offers.c.product_id == t_products.c.id)
+            .where(t_offers.c.id.in_(offer_ids))
+            .where(t_products.c.category.isnot(None))
+            .group_by(t_products.c.category)
+            .having(func.count(t_offers.c.id) > 0)
+        )
+        categories_rows = s.execute(categories_stmt).mappings().all()
+        
+        if categories_rows:
+            category_buckets = []
+            for row in categories_rows:
+                category_buckets.append(FacetBucket(value=row["category"], count=row["count"]))
+            facets["category"] = category_buckets
         
         return FacetsResponse(facets=facets)

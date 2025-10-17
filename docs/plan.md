@@ -4,9 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-079
-  title: Типы продуктов, атрибуты и фасеты каталога
-  task_ref: PLAN-CORE-079
+  id: PLAN-CORE-080
+  title: Иерархические категории: схема, дерево и выборка фасетов
+  task_ref: PLAN-CORE-080
   depends_on: []
   produces: []
   acceptance: []
