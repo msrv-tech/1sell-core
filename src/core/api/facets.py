@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional, Dict, List
 from fastapi import APIRouter, Query
-from sqlalchemy import MetaData, Table, select, func, text
+from sqlalchemy import MetaData, Table, select, func, text, or_
 import json
 
 from ..db import session_scope
@@ -36,6 +36,7 @@ def list_facets(
         t_products = Table("products", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
+        t_categories = Table("categories", md, autoload_with=s.bind)
         t_attribute_definitions = Table("attribute_definitions", md, autoload_with=s.bind)
         
         # Базовый запрос для получения оферов с фильтрацией
@@ -51,7 +52,20 @@ def list_facets(
         
         # Применяем фильтры
         if category:
-            base_query = base_query.where(t_products.c.category == category)
+            # Поддержка иерархических категорий
+            if category.startswith('/') and category.endswith('/'):
+                # Фильтр по пути категории (например: /clothing/mens-clothing/)
+                base_query = base_query.join(t_categories, t_products.c.category_id == t_categories.c.id)
+                base_query = base_query.where(t_categories.c.path == category)
+            else:
+                # Фильтр по ID категории или коду
+                base_query = base_query.join(t_categories, t_products.c.category_id == t_categories.c.id)
+                base_query = base_query.where(
+                    or_(
+                        t_categories.c.id == category,
+                        t_categories.c.code == category
+                    )
+                )
         
         if q:
             base_query = base_query.where(t_products.c.title.ilike(f"%{q}%"))
@@ -134,14 +148,16 @@ def list_facets(
                 brand_buckets.append(FacetBucket(value=row["brand"], count=row["count"]))
             facets["brand"] = brand_buckets
         
-        # 3. Фасет для категорий
+        # 3. Фасет для категорий (иерархических)
         categories_stmt = (
-            select(t_products.c.category, func.count(t_offers.c.id).label('count'))
+            select(t_categories.c.title, func.count(t_offers.c.id).label('count'))
             .select_from(t_offers)
             .join(t_products, t_offers.c.product_id == t_products.c.id)
+            .join(t_categories, t_products.c.category_id == t_categories.c.id)
             .where(t_offers.c.id.in_(offer_ids))
-            .where(t_products.c.category.isnot(None))
-            .group_by(t_products.c.category)
+            .where(t_products.c.category_id.isnot(None))
+            .group_by(t_categories.c.title, t_categories.c.sort_order)
+            .order_by(t_categories.c.sort_order)
             .having(func.count(t_offers.c.id) > 0)
         )
         categories_rows = s.execute(categories_stmt).mappings().all()
@@ -149,7 +165,7 @@ def list_facets(
         if categories_rows:
             category_buckets = []
             for row in categories_rows:
-                category_buckets.append(FacetBucket(value=row["category"], count=row["count"]))
+                category_buckets.append(FacetBucket(value=row["title"], count=row["count"]))
             facets["category"] = category_buckets
         
         return FacetsResponse(facets=facets)

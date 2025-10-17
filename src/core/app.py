@@ -60,6 +60,9 @@ def create_app() -> FastAPI:
         from .api.facets import router as facets_router  # type: ignore
 
         app.include_router(facets_router, prefix="/api/v1")
+        from .api.categories import router as categories_router  # type: ignore
+
+        app.include_router(categories_router, prefix="/api/v1")
     except Exception:
         pass
 

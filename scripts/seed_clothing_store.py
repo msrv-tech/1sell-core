@@ -34,6 +34,7 @@ class ClothingStoreSeeder:
     
     def __init__(self):
         self.stats = {
+            "categories_created": 0,
             "product_types_created": 0,
             "attribute_definitions_created": 0,
             "variant_axes_created": 0,
@@ -43,6 +44,208 @@ class ClothingStoreSeeder:
             "stocks_created": 0,
             "errors": 0
         }
+        
+        # Иерархическая структура категорий
+        self.categories_data = [
+            # Уровень 0 - Корневые категории
+            {
+                "id": "clothing",
+                "parent_id": None,
+                "code": "clothing",
+                "title": "Одежда",
+                "description": "Вся одежда для мужчин, женщин и детей",
+                "sort_order": 1,
+                "is_active": True,
+                "level": 0,
+                "path": "/clothing/"
+            },
+            {
+                "id": "shoes",
+                "parent_id": None,
+                "code": "shoes",
+                "title": "Обувь",
+                "description": "Обувь для всех возрастов и сезонов",
+                "sort_order": 2,
+                "is_active": True,
+                "level": 0,
+                "path": "/shoes/"
+            },
+            {
+                "id": "accessories",
+                "parent_id": None,
+                "code": "accessories",
+                "title": "Аксессуары",
+                "description": "Аксессуары и украшения",
+                "sort_order": 3,
+                "is_active": True,
+                "level": 0,
+                "path": "/accessories/"
+            },
+            
+            # Уровень 1 - Подкатегории одежды
+            {
+                "id": "mens-clothing",
+                "parent_id": "clothing",
+                "code": "mens-clothing",
+                "title": "Мужская одежда",
+                "description": "Одежда для мужчин",
+                "sort_order": 1,
+                "is_active": True,
+                "level": 1,
+                "path": "/clothing/mens-clothing/"
+            },
+            {
+                "id": "womens-clothing",
+                "parent_id": "clothing",
+                "code": "womens-clothing",
+                "title": "Женская одежда",
+                "description": "Одежда для женщин",
+                "sort_order": 2,
+                "is_active": True,
+                "level": 1,
+                "path": "/clothing/womens-clothing/"
+            },
+            {
+                "id": "kids-clothing",
+                "parent_id": "clothing",
+                "code": "kids-clothing",
+                "title": "Детская одежда",
+                "description": "Одежда для детей",
+                "sort_order": 3,
+                "is_active": True,
+                "level": 1,
+                "path": "/clothing/kids-clothing/"
+            },
+            
+            # Уровень 1 - Подкатегории обуви
+            {
+                "id": "mens-shoes",
+                "parent_id": "shoes",
+                "code": "mens-shoes",
+                "title": "Мужская обувь",
+                "description": "Обувь для мужчин",
+                "sort_order": 1,
+                "is_active": True,
+                "level": 1,
+                "path": "/shoes/mens-shoes/"
+            },
+            {
+                "id": "womens-shoes",
+                "parent_id": "shoes",
+                "code": "womens-shoes",
+                "title": "Женская обувь",
+                "description": "Обувь для женщин",
+                "sort_order": 2,
+                "is_active": True,
+                "level": 1,
+                "path": "/shoes/womens-shoes/"
+            },
+            {
+                "id": "kids-shoes",
+                "parent_id": "shoes",
+                "code": "kids-shoes",
+                "title": "Детская обувь",
+                "description": "Обувь для детей",
+                "sort_order": 3,
+                "is_active": True,
+                "level": 1,
+                "path": "/shoes/kids-shoes/"
+            },
+            
+            # Уровень 2 - Детальные категории мужской одежды
+            {
+                "id": "mens-tops",
+                "parent_id": "mens-clothing",
+                "code": "mens-tops",
+                "title": "Верхняя одежда",
+                "description": "Футболки, рубашки, свитеры для мужчин",
+                "sort_order": 1,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/mens-clothing/mens-tops/"
+            },
+            {
+                "id": "mens-bottoms",
+                "parent_id": "mens-clothing",
+                "code": "mens-bottoms",
+                "title": "Нижняя одежда",
+                "description": "Брюки, джинсы, шорты для мужчин",
+                "sort_order": 2,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/mens-clothing/mens-bottoms/"
+            },
+            {
+                "id": "mens-outerwear",
+                "parent_id": "mens-clothing",
+                "code": "mens-outerwear",
+                "title": "Верхняя одежда",
+                "description": "Куртки, пальто, толстовки для мужчин",
+                "sort_order": 3,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/mens-clothing/mens-outerwear/"
+            },
+            
+            # Уровень 2 - Детальные категории женской одежды
+            {
+                "id": "womens-tops",
+                "parent_id": "womens-clothing",
+                "code": "womens-tops",
+                "title": "Верхняя одежда",
+                "description": "Блузы, футболки, свитеры для женщин",
+                "sort_order": 1,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/womens-clothing/womens-tops/"
+            },
+            {
+                "id": "womens-bottoms",
+                "parent_id": "womens-clothing",
+                "code": "womens-bottoms",
+                "title": "Нижняя одежда",
+                "description": "Брюки, джинсы, юбки для женщин",
+                "sort_order": 2,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/womens-clothing/womens-bottoms/"
+            },
+            {
+                "id": "womens-dresses",
+                "parent_id": "womens-clothing",
+                "code": "womens-dresses",
+                "title": "Платья",
+                "description": "Платья и сарафаны для женщин",
+                "sort_order": 3,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/womens-clothing/womens-dresses/"
+            },
+            
+            # Уровень 2 - Детальные категории детской одежды
+            {
+                "id": "kids-tops",
+                "parent_id": "kids-clothing",
+                "code": "kids-tops",
+                "title": "Верхняя одежда",
+                "description": "Футболки, рубашки, свитеры для детей",
+                "sort_order": 1,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/kids-clothing/kids-tops/"
+            },
+            {
+                "id": "kids-bottoms",
+                "parent_id": "kids-clothing",
+                "code": "kids-bottoms",
+                "title": "Нижняя одежда",
+                "description": "Брюки, джинсы, шорты для детей",
+                "sort_order": 2,
+                "is_active": True,
+                "level": 2,
+                "path": "/clothing/kids-clothing/kids-bottoms/"
+            },
+        ]
         
         # Демо данные для магазина одежды
         self.clothing_data = [
@@ -343,6 +546,10 @@ class ClothingStoreSeeder:
                 "stocks",
                 "offers",
                 "products",
+                "categories",
+                "product_type_variant_axes",
+                "attribute_definitions",
+                "product_types",
             ]
             
             for table_name in tables_to_delete:
@@ -434,6 +641,29 @@ class ClothingStoreSeeder:
             s.commit()
             logger.info("Все типы продуктов успешно созданы!")
     
+    def seed_categories(self):
+        """Создает иерархические категории"""
+        logger.info("🌳 Создание иерархических категорий...")
+        
+        with session_scope() as s:
+            md = MetaData()
+            md.reflect(bind=s.bind)
+            
+            t_categories = Table("categories", md, autoload_with=s.bind)
+            
+            now = datetime.now(timezone.utc)
+            
+            for category_data in self.categories_data:
+                category_data["created_at"] = now
+                category_data["updated_at"] = now
+                
+                s.execute(insert(t_categories).values(category_data))
+                logger.info(f"  📁 {category_data['title']} (уровень {category_data['level']})")
+                self.stats["categories_created"] += 1
+            
+            s.commit()
+            logger.info(f"✅ Создано {len(self.categories_data)} категорий")
+    
     def link_products_to_types(self):
         """Привязывает продукты к типам на основе категорий"""
         logger.info("Начинаем привязку продуктов к типам...")
@@ -487,6 +717,15 @@ class ClothingStoreSeeder:
             t_offers = Table("offers", md, autoload_with=s.bind)
             t_prices = Table("prices", md, autoload_with=s.bind)
             t_stocks = Table("stocks", md, autoload_with=s.bind)
+            t_categories = Table("categories", md, autoload_with=s.bind)
+            
+            # Маппинг старых строковых категорий на новые ID
+            category_mapping = {
+                "Мужская одежда": "mens-clothing",
+                "Женская одежда": "womens-clothing", 
+                "Детская одежда": "kids-clothing",
+                "Обувь": "shoes"
+            }
             
             for product_data in self.clothing_data:
                 try:
@@ -498,12 +737,16 @@ class ClothingStoreSeeder:
                     if product_id == "mens-hoodie":
                         logger.info(f"Привязано {len(product_images)} изображений к продукту {product_id}")
                     
+                    # Определяем category_id на основе маппинга
+                    old_category = product_data["category"]
+                    category_id = category_mapping.get(old_category)
+                    
                     # Создаем продукт
                     product_record = {
                         "id": product_id,
                         "external_id": product_data["external_id"],
                         "title": product_data["title"],
-                        "category": product_data["category"],
+                        "category_id": category_id,
                         "brand": product_data["brand"],
                         "images": json.dumps(product_images),
                         "updated_at": datetime.now(timezone.utc)
@@ -574,6 +817,7 @@ class ClothingStoreSeeder:
     def print_stats(self):
         """Выводит статистику создания"""
         logger.info("=== СТАТИСТИКА СОЗДАНИЯ ДЕМО ДАННЫХ ===")
+        logger.info(f"Категорий создано: {self.stats['categories_created']}")
         logger.info(f"Типов продуктов создано: {self.stats['product_types_created']}")
         logger.info(f"Определений атрибутов создано: {self.stats['attribute_definitions_created']}")
         logger.info(f"Осей вариантов создано: {self.stats['variant_axes_created']}")
@@ -595,6 +839,9 @@ def main():
         # Очищаем товары в базе данных
         seeder.clean_demo_data()
         
+        # Создаем иерархические категории
+        seeder.seed_categories()
+        
         # Создаем типы продуктов и атрибуты
         seeder.seed_product_types()
         
@@ -608,7 +855,7 @@ def main():
         
         logger.info("✅ Демо данные созданы успешно!")
         logger.info("Теперь в магазине есть разнообразная одежда для мужчин, женщин и детей.")
-        logger.info("Доступны типы продуктов с атрибутами и фасеты для фильтрации.")
+        logger.info("Доступны иерархические категории, типы продуктов с атрибутами и фасеты для фильтрации.")
         logger.info("Изображения худи загружены на S3, Unsplash ссылки удалены.")
         return 0
         
