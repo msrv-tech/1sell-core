@@ -48,7 +48,7 @@ def list_catalog_products(q: Optional[str] = Query(default=None), response: Resp
         if q and hasattr(t_products.c, "title"):
             stmt = stmt.where(t_products.c.title.ilike(f"%{q}%"))
             
-        product_rows = s.execute(stmt.order_by(t_products.c.updated_at.asc().nullsfirst())).mappings().all()
+        product_rows = s.execute(stmt.order_by(t_products.c.updated_at.desc().nullslast())).mappings().all()
         
         result = []
         for product_row in product_rows:
@@ -134,7 +134,7 @@ def list_catalog_offers(product_id: Optional[str] = Query(default=None), respons
         if product_id:
             stmt = stmt.where(t_offers.c.product_id == product_id)
         
-        rows = s.execute(stmt.order_by(t_offers.c.updated_at.asc().nullsfirst())).mappings().all()
+        rows = s.execute(stmt.order_by(t_offers.c.updated_at.desc().nullslast())).mappings().all()
         
         result = []
         for row in rows:

@@ -63,6 +63,30 @@ class S3MediaClient:
             else:
                 raise RuntimeError(f"Ошибка доступа к бакету {self.bucket}: {e}")
     
+    def upload_object(
+        self, 
+        object_key: str, 
+        data: bytes, 
+        content_type: Optional[str] = None
+    ) -> Optional[str]:
+        """Загружает объект в S3 и возвращает публичный URL"""
+        try:
+            # Загружаем объект в S3
+            self.s3_client.put_object(
+                Bucket=self.bucket,
+                Key=object_key,
+                Body=data,
+                ContentType=content_type or 'application/octet-stream'
+            )
+            
+            # Генерируем публичный URL
+            public_url = urljoin(media_config.base_url.rstrip('/') + '/', object_key)
+            return public_url
+            
+        except (ClientError, NoCredentialsError) as e:
+            print(f"Ошибка загрузки объекта {object_key}: {e}")
+            return None
+    
     def generate_presigned_upload_url(
         self, 
         object_key: str, 
