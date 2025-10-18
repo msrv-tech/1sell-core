@@ -53,6 +53,8 @@ jobs:
           DB_USER: onesell
           DB_PASSWORD: onesell
           RUN_DB_TESTS: '1'
+          MEDIA_BACKEND: local
+          MEDIA_LOCAL_PATH: /tmp/test_media
         run: |
           alembic upgrade head
           python scripts/seed_clothing_store.py
