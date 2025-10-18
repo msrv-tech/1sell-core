@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 
 
@@ -42,3 +42,4 @@ class OfferPublic(BaseModel):
     price: Optional[Price] = Field(default=None, description="Цена")
     images: List[str] = Field(default_factory=list, description="Список URL изображений варианта")
     videos: List[str] = Field(default_factory=list, description="Список URL видео (YouTube/Vimeo)")
+    attributes: Optional[Dict[str, Any]] = Field(default=None, description="Атрибуты варианта (цвет, размер и т.д.)")

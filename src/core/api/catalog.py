@@ -15,47 +15,12 @@ router = APIRouter(tags=["catalog"])  # публичные ручки катал
 
 
 def _convert_category_path_to_api_format(category_path: str) -> str:
-    """Преобразует путь категории из БД в формат API (apparel/men/...)"""
+    """Преобразует путь категории из БД в формат API"""
     if not category_path:
         return None
     
-    # Убираем начальный и конечный слеш
-    path = category_path.strip("/")
-    
-    # Разбиваем на части
-    parts = path.split("/")
-    
-    # Маппинг русских названий на английские коды
-    category_mapping = {
-        "clothing": "apparel",
-        "shoes": "shoes", 
-        "accessories": "accessories",
-        "mens-clothing": "men",
-        "womens-clothing": "women",
-        "kids-clothing": "kids",
-        "mens-shoes": "men",
-        "womens-shoes": "women", 
-        "kids-shoes": "kids",
-        "mens-tops": "tops",
-        "mens-bottoms": "bottoms",
-        "mens-outerwear": "outerwear",
-        "womens-tops": "tops",
-        "womens-bottoms": "bottoms", 
-        "womens-dresses": "dresses",
-        "kids-tops": "tops",
-        "kids-bottoms": "bottoms"
-    }
-    
-    # Преобразуем каждую часть
-    api_parts = []
-    for part in parts:
-        if part in category_mapping:
-            api_parts.append(category_mapping[part])
-        else:
-            # Если нет маппинга, используем как есть
-            api_parts.append(part)
-    
-    return "/".join(api_parts)
+    # Убираем начальный и конечный слеш и возвращаем как есть
+    return category_path.strip("/")
 
 
 def _generate_etag(data: list) -> str:
@@ -79,7 +44,12 @@ def _set_cache_headers(response: Response, etag: str):
     ),
     response_model=list[ProductPublic],
 )
-def list_catalog_products(q: Optional[str] = Query(default=None), response: Response = None) -> list[ProductPublic]:
+def list_catalog_products(
+    q: Optional[str] = Query(default=None), 
+    category: Optional[str] = Query(default=None, description="Фильтр по категории с поддержкой иерархии (apparel/men включает apparel/men/tops)"),
+    filters: Optional[str] = Query(default=None, description="JSON фильтры по атрибутам"),
+    response: Response = None
+) -> list[ProductPublic]:
     md = MetaData()
     with session_scope() as s:
         t_products = Table("products", md, autoload_with=s.bind)
@@ -92,6 +62,68 @@ def list_catalog_products(q: Optional[str] = Query(default=None), response: Resp
             select(t_products, t_categories.c.title.label("category_title"), t_categories.c.path.label("category_path"))
             .outerjoin(t_categories, t_products.c.category_id == t_categories.c.id)
         )
+        
+        # Обрабатываем фильтры по атрибутам
+        if filters:
+            try:
+                filters_data = json.loads(filters)
+                if filters_data:
+                    # Получаем офферы, которые соответствуют фильтрам
+                    # Используем простой подход с JSONB оператором ->>
+                    from sqlalchemy import or_
+                    filter_conditions = []
+                    
+                    for attr_name, attr_values in filters_data.items():
+                        if isinstance(attr_values, list) and attr_values:
+                            # Для каждого значения атрибута создаем условие
+                            attr_conditions = []
+                            for attr_value in attr_values:
+                                # Используем ->> для извлечения значения из JSONB
+                                attr_conditions.append(
+                                    t_offers.c.attributes.op('->>')( attr_name) == attr_value
+                                )
+                            if attr_conditions:
+                                filter_conditions.append(or_(*attr_conditions))
+                    
+                    if filter_conditions:
+                        # Получаем product_id офферов, соответствующих фильтрам
+                        offers_stmt = select(t_offers.c.product_id).distinct().where(*filter_conditions)
+                        product_ids = [row[0] for row in s.execute(offers_stmt).fetchall()]
+                        
+                        if product_ids:
+                            stmt = stmt.where(t_products.c.id.in_(product_ids))
+                        else:
+                            # Если нет офферов, соответствующих фильтрам, возвращаем пустой результат
+                            return []
+            except (ValueError, TypeError):
+                # Если фильтры некорректны, игнорируем их
+                pass
+        
+        # Фильтрация по категории (primary_category_path) с поддержкой иерархии
+        if category:
+            # Получаем продукты с указанным primary_category_path или его подкатегориями
+            # Сначала получаем все продукты и их категории
+            products_with_categories = s.execute(stmt).mappings().all()
+            filtered_product_ids = []
+            
+            for product_row in products_with_categories:
+                product_data = dict(product_row)
+                category_path = product_data.get("category_path")
+                
+                if category_path:
+                    # Преобразуем путь категории в формат API
+                    api_category_path = _convert_category_path_to_api_format(category_path)
+                    
+                    # Проверяем точное совпадение или принадлежность к подкатегории
+                    if (api_category_path == category or 
+                        api_category_path.startswith(category + "/")):
+                        filtered_product_ids.append(product_data["id"])
+            
+            if filtered_product_ids:
+                stmt = stmt.where(t_products.c.id.in_(filtered_product_ids))
+            else:
+                # Если нет продуктов с указанной категорией, возвращаем пустой результат
+                return []
         
         if q and hasattr(t_products.c, "title"):
             stmt = stmt.where(t_products.c.title.ilike(f"%{q}%"))
@@ -141,9 +173,8 @@ def list_catalog_products(q: Optional[str] = Query(default=None), response: Resp
             if isinstance(images, str):
                 # Если images - это строка (JSON), парсим её
                 try:
-                    import json
                     images = json.loads(images) if images else []
-                except (json.JSONDecodeError, TypeError):
+                except (ValueError, TypeError):
                     images = []
             elif not isinstance(images, list):
                 images = []
@@ -211,13 +242,22 @@ def list_catalog_offers(product_id: Optional[str] = Query(default=None), respons
                     updated_at=offer_data.get("updated_at")
                 )
             
+            # Обрабатываем атрибуты
+            attributes = offer_data.get("attributes", {})
+            if isinstance(attributes, str):
+                try:
+                    attributes = json.loads(attributes) if attributes else {}
+                except (ValueError, TypeError):
+                    attributes = {}
+            elif not isinstance(attributes, dict):
+                attributes = {}
+            
             # Обрабатываем изображения
             images = offer_data.get("images", [])
             if isinstance(images, str):
                 try:
-                    import json
                     images = json.loads(images) if images else []
-                except (json.JSONDecodeError, TypeError):
+                except (ValueError, TypeError):
                     images = []
             elif not isinstance(images, list):
                 images = []
@@ -226,20 +266,20 @@ def list_catalog_offers(product_id: Optional[str] = Query(default=None), respons
             videos = offer_data.get("videos", [])
             if isinstance(videos, str):
                 try:
-                    import json
                     videos = json.loads(videos) if videos else []
-                except (json.JSONDecodeError, TypeError):
+                except (ValueError, TypeError):
                     videos = []
             elif not isinstance(videos, list):
                 videos = []
             
             # Удаляем поля цены и медиа из данных предложения
-            fields_to_remove = ["price_type", "amount", "currency", "images", "videos"]
+            fields_to_remove = ["price_type", "amount", "currency", "images", "videos", "attributes"]
             for field in fields_to_remove:
                 offer_data.pop(field, None)
             
             result.append(OfferPublic(
                 **offer_data,
+                attributes=attributes,
                 price=price,
                 images=images,
                 videos=videos
