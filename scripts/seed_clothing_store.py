@@ -252,7 +252,7 @@ class ClothingStoreSeeder:
                 "id": "mens-jeans-classic",
                 "external_id": "MJ001",
                 "title": "Классические джинсы мужские",
-                "category": "Мужская одежда",
+                "category": "mens-clothing",
                 "brand": "DenimCo",
                 "description": "Классические прямые джинсы из качественного денима. Удобная посадка и долговечность.",
                 "images": [],
@@ -271,7 +271,7 @@ class ClothingStoreSeeder:
                 "id": "mens-shirt-casual",
                 "external_id": "MS002",
                 "title": "Повседневная рубашка мужская",
-                "category": "Мужская одежда",
+                "category": "mens-clothing",
                 "brand": "ShirtMaster",
                 "description": "Хлопковая рубашка для повседневной носки. Классический крой и комфорт.",
                 "images": [],
@@ -286,7 +286,7 @@ class ClothingStoreSeeder:
                 "id": "mens-hoodie",
                 "external_id": "MH003",
                 "title": "Толстовка с капюшоном мужская",
-                "category": "Мужская одежда",
+                "category": "mens-clothing",
                 "brand": "ComfortWear",
                 "description": "Уютная толстовка из мягкого хлопка. Идеальна для прохладной погоды.",
                 "images": ["https://s3.ru1.storage.beget.cloud/196549d0d634-msrv-public/media/2025/10/17/611b55cc2f424b548c882d1617b61fe1.png"],
@@ -308,7 +308,7 @@ class ClothingStoreSeeder:
                 "id": "womens-dress-summer",
                 "external_id": "WD001",
                 "title": "Летнее платье женское",
-                "category": "Женская одежда",
+                "category": "womens-clothing",
                 "brand": "SummerStyle",
                 "description": "Легкое летнее платье из натурального льна. Элегантный крой и комфорт.",
                 "images": [],
@@ -323,7 +323,7 @@ class ClothingStoreSeeder:
                 "id": "womens-jeans-slim",
                 "external_id": "WJ002",
                 "title": "Слим джинсы женские",
-                "category": "Женская одежда",
+                "category": "womens-clothing",
                 "brand": "FitDenim",
                 "description": "Облегающие джинсы с завышенной талией. Подчеркивают фигуру и удобны в носке.",
                 "images": [],
@@ -338,7 +338,7 @@ class ClothingStoreSeeder:
                 "id": "womens-blouse",
                 "external_id": "WB003",
                 "title": "Блузка женская",
-                "category": "Женская одежда",
+                "category": "womens-clothing",
                 "brand": "ElegantStyle",
                 "description": "Элегантная блузка из качественного шелка. Подходит для офиса и особых случаев.",
                 "images": [],
@@ -355,7 +355,7 @@ class ClothingStoreSeeder:
                 "id": "kids-t-shirt",
                 "external_id": "KT001",
                 "title": "Футболка детская",
-                "category": "Детская одежда",
+                "category": "kids-clothing",
                 "brand": "KidsComfort",
                 "description": "Мягкая футболка из 100% хлопка для детей. Безопасные красители и удобная посадка.",
                 "images": [],
@@ -370,7 +370,7 @@ class ClothingStoreSeeder:
                 "id": "kids-jeans",
                 "external_id": "KJ002",
                 "title": "Джинсы детские",
-                "category": "Детская одежда",
+                "category": "kids-clothing",
                 "brand": "KidsDenim",
                 "description": "Прочные джинсы для активных детей. Усиленные колени и удобная посадка.",
                 "images": [],
@@ -387,7 +387,7 @@ class ClothingStoreSeeder:
                 "id": "mens-sneakers",
                 "external_id": "MSN001",
                 "title": "Кроссовки мужские",
-                "category": "Обувь",
+                "category": "mens-shoes",
                 "brand": "SportMax",
                 "description": "Удобные кроссовки для повседневной носки. Амортизация и поддержка стопы.",
                 "images": [],
@@ -403,7 +403,7 @@ class ClothingStoreSeeder:
                 "id": "womens-heels",
                 "external_id": "WH001",
                 "title": "Туфли на каблуке женские",
-                "category": "Обувь",
+                "category": "womens-shoes",
                 "brand": "ElegantShoes",
                 "description": "Элегантные туфли на среднем каблуке. Удобные для длительной носки.",
                 "images": [],
@@ -672,10 +672,11 @@ class ClothingStoreSeeder:
             
             # Маппинг категорий на типы продуктов
             category_to_type_mapping = {
-                "Мужская одежда": "clothing",
-                "Женская одежда": "clothing", 
-                "Детская одежда": "clothing",
-                "Обувь": "shoes"
+                "mens-clothing": "clothing",
+                "womens-clothing": "clothing", 
+                "kids-clothing": "clothing",
+                "mens-shoes": "shoes",
+                "womens-shoes": "shoes"
             }
             
             for category, product_type_id in category_to_type_mapping.items():
@@ -684,7 +685,7 @@ class ClothingStoreSeeder:
                     from sqlalchemy import update
                     update_stmt = (
                         update(t_products)
-                        .where(t_products.c.category == category)
+                        .where(t_products.c.category_id == category)
                         .values(
                             product_type_id=product_type_id,
                             updated_at=datetime.now(timezone.utc)
@@ -716,14 +717,6 @@ class ClothingStoreSeeder:
             t_prices = Table("prices", md, autoload_with=s.bind)
             t_stocks = Table("stocks", md, autoload_with=s.bind)
             
-            # Маппинг старых строковых категорий на новые ID
-            category_mapping = {
-                "Мужская одежда": "mens-clothing",
-                "Женская одежда": "womens-clothing", 
-                "Детская одежда": "kids-clothing",
-                "Обувь": "shoes"
-            }
-            
             for product_data in self.clothing_data:
                 try:
                     # Обрабатываем изображения для текущего товара
@@ -734,9 +727,8 @@ class ClothingStoreSeeder:
                     if product_id == "mens-hoodie":
                         logger.info(f"Привязано {len(product_images)} изображений к продукту {product_id}")
                     
-                    # Определяем category_id на основе маппинга
-                    old_category = product_data["category"]
-                    category_id = category_mapping.get(old_category)
+                    # Используем category_id напрямую из данных
+                    category_id = product_data["category"]
                     
                     # Создаем продукт
                     product_record = {
@@ -806,7 +798,8 @@ class ClothingStoreSeeder:
                         self.stats["stocks_created"] += 1
                         
                         color_info = f" ({offer_data.get('color', 'Без цвета')})" if 'color' in offer_data else ""
-                        logger.info(f"  Создан офер: {offer_data['sku']} ({offer_data['size']}{color_info}) - {offer_data['price']} руб.")
+                        size_info = offer_data.get('size') or offer_data.get('shoe_size', 'Без размера')
+                        logger.info(f"  Создан офер: {offer_data['sku']} ({size_info}{color_info}) - {offer_data['price']} руб.")
                     
                 except Exception as e:
                     logger.error(f"Ошибка при создании продукта {product_data['title']}: {e}")

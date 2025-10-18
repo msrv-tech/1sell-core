@@ -156,9 +156,9 @@ def test_catalog_filter_by_category():
     assert response.status_code == 200
     products = response.json()
     assert len(products) == 2  # Должно быть 2 товара обуви
-    # Проверяем что все товары имеют primary_category_path = "shoes"
+    # Проверяем что все товары принадлежат к категории shoes или её подкатегориям
     for product in products:
-        assert product["primary_category_path"] == "shoes"
+        assert product["primary_category_path"].startswith("shoes")
 
 
 def test_catalog_filter_by_category_men():
