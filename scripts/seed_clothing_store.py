@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 # Добавляем путь к проекту
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from sqlalchemy import MetaData, Table, insert, delete
+from sqlalchemy import MetaData, Table, insert, delete, text
 
 from src.core.db import session_scope
 from src.core.media_client import get_media_client
@@ -837,7 +837,22 @@ def main():
     try:
         logger.info("👕 Создание демо данных для магазина одежды")
         
+        # Отладочная информация для CI
+        logger.info(f"DB_HOST: {os.getenv('DB_HOST', 'pg')}")
+        logger.info(f"DB_USER: {os.getenv('DB_USER', 'appuser')}")
+        logger.info(f"DB_NAME: {os.getenv('DB_NAME', 'appdb')}")
+        logger.info(f"DB_PORT: {os.getenv('DB_PORT', '5432')}")
+        
         seeder = ClothingStoreSeeder()
+        
+        # Проверяем подключение к базе данных
+        try:
+            with session_scope() as s:
+                result = s.execute(text("SELECT 1")).fetchone()
+                logger.info(f"✅ Подключение к базе данных успешно: {result}")
+        except Exception as e:
+            logger.error(f"❌ Ошибка подключения к базе данных: {e}")
+            raise
         
         # Очищаем товары в базе данных
         seeder.clean_demo_data()

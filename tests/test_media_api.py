@@ -1,10 +1,31 @@
 """Тесты для медиа API"""
+import pytest
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
 
 
 client = TestClient(create_app())
+
+
+@pytest.fixture(scope="module", autouse=True)
+def ensure_test_data():
+    """Ensure test data exists before running media API tests"""
+    from src.core.db import session_scope
+    from sqlalchemy import text
+    
+    with session_scope() as s:
+        count = s.execute(text("SELECT COUNT(*) FROM products WHERE id = 'mens-hoodie'")).fetchone()[0]
+        if count == 0:
+            # Re-seed if data was cleaned up by other tests
+            import sys
+            import os
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+            from scripts.seed_clothing_store import main as seed_main
+            print("\n🔄 Re-seeding database for media API tests...")
+            seed_main()
+            print("✅ Database re-seeded\n")
+    yield
 
 
 def test_media_upload_url_local_mode():

@@ -2,11 +2,32 @@
 from __future__ import annotations
 
 import json
+import pytest
 from fastapi.testclient import TestClient
 from src.core.app import create_app
 from test_utils import setup_test_images, clear_test_images, set_empty_test_images, get_test_products
 
 client = TestClient(create_app())
+
+
+@pytest.fixture(scope="module", autouse=True)
+def ensure_test_data():
+    """Ensure test data exists before running primary image tests"""
+    from src.core.db import session_scope
+    from sqlalchemy import text
+    
+    with session_scope() as s:
+        count = s.execute(text("SELECT COUNT(*) FROM products WHERE id = 'mens-hoodie'")).fetchone()[0]
+        if count == 0:
+            # Re-seed if data was cleaned up by other tests
+            import sys
+            import os
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+            from scripts.seed_clothing_store import main as seed_main
+            print("\n🔄 Re-seeding database for primary image tests...")
+            seed_main()
+            print("✅ Database re-seeded\n")
+    yield
 
 
 def test_catalog_products_with_primary_image():

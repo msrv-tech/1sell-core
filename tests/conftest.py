@@ -2,7 +2,11 @@
 Pytest configuration and fixtures
 """
 import os
+import sys
 import pytest
+
+# Global flag to ensure seed runs only once
+_seed_executed = False
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -11,14 +15,34 @@ def setup_test_database():
     Fixture to setup test database before running tests.
     This runs once per test session.
     """
+    global _seed_executed
+    
     # Only run if RUN_DB_TESTS is set
     if os.getenv("RUN_DB_TESTS") != "1":
         return
     
+    # Only seed once per test session
+    if _seed_executed:
+        print("\n♻️  Database already seeded, skipping...\n")
+        yield
+        return
+    
+    _seed_executed = True
+    
     # Seed the database with test data
-    # This runs the seed script to populate the database
-    # The script is already executed in CI, so we skip it here
-    # to avoid double execution
+    # Import and run the seeder directly to ensure it runs in test context
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+    
+    try:
+        from scripts.seed_clothing_store import main as seed_main
+        print("\n🌱 Seeding test database...")
+        result = seed_main()
+        if result != 0:
+            print("⚠️  Warning: Seed script returned non-zero exit code")
+        print("✅ Test database seeded\n")
+    except Exception as e:
+        print(f"❌ Error seeding test database: {e}")
+        # Don't fail - data might already exist from CI seed step
     
     yield
     

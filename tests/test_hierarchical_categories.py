@@ -2,6 +2,7 @@
 Тесты для иерархических категорий
 """
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
@@ -9,6 +10,26 @@ from src.core.app import create_app
 
 app = create_app()
 client = TestClient(app)
+
+
+@pytest.fixture(scope="class", autouse=True)
+def ensure_test_data():
+    """Ensure test data exists before running hierarchical category tests"""
+    from src.core.db import session_scope
+    from sqlalchemy import text
+    
+    with session_scope() as s:
+        count = s.execute(text("SELECT COUNT(*) FROM categories")).fetchone()[0]
+        if count < 10:
+            # Re-seed if data was cleaned up by other tests
+            import sys
+            import os
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+            from scripts.seed_clothing_store import main as seed_main
+            print("\n🔄 Re-seeding database for category tests...")
+            seed_main()
+            print("✅ Database re-seeded\n")
+    yield
 
 
 class TestHierarchicalCategories:
