@@ -2,7 +2,6 @@
 Pytest configuration and fixtures
 """
 import os
-import subprocess
 import pytest
 
 
