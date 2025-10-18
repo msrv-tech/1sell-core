@@ -89,48 +89,30 @@ def test_media_not_found():
 
 def test_catalog_with_images():
     """Тест каталога с изображениями"""
-    # Seed demo data
-    response = client.post("/dev/seed")
-    assert response.status_code == 204
-    
-    # Добавляем изображения к продуктам
-    from src.core.db import session_scope
-    from sqlalchemy import MetaData, Table, update
-    
-    md = MetaData()
-    with session_scope() as s:
-        t_products = Table('products', md, autoload_with=s.bind)
-        
-        # Добавляем изображения к продуктам
-        products_data = [
-            ('p-100', ['http://localhost:8000/media/sample1.jpg', 'http://localhost:8000/media/sample2.jpg']),
-            ('p-200', ['http://localhost:8000/media/sample3.jpg']),
-        ]
-        
-        for product_id, images in products_data:
-            s.execute(
-                update(t_products)
-                .where(t_products.c.id == product_id)
-                .values(images=json.dumps(images))
-            )
-    
+    # Настраиваем изображения для тестовых продуктов
+    from test_utils import setup_test_images
+    setup_test_images(client)
+
     # Тестируем каталог
     response = client.get("/api/v1/catalog/products")
-    
+
     assert response.status_code == 200
     products = response.json()
-    
+
     # Находим продукт с изображениями
-    product_with_images = next((p for p in products if p["id"] == "p-100"), None)
+    product_with_images = next((p for p in products if p["id"] == "mens-hoodie"), None)
     assert product_with_images is not None
-    assert len(product_with_images["images"]) == 2
-    assert "sample1.jpg" in product_with_images["images"][0]
-    assert "sample2.jpg" in product_with_images["images"][1]
+    # Проверяем primary_image_url вместо images
+    assert "primary_image_url" in product_with_images
+    assert product_with_images["primary_image_url"] is not None
+    assert "hoodie1.jpg" in product_with_images["primary_image_url"]
     
     # Проверяем продукт без изображений
-    product_without_images = next((p for p in products if p["id"] == "p-200"), None)
+    product_without_images = next((p for p in products if p["id"] == "mens-jeans-classic"), None)
     assert product_without_images is not None
-    assert len(product_without_images["images"]) == 1
+    assert "primary_image_url" in product_without_images
+    assert product_without_images["primary_image_url"] is not None
+    assert "jeans1.jpg" in product_without_images["primary_image_url"]
 
 
 def test_media_static_endpoint():

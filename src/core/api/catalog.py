@@ -14,6 +14,50 @@ from ..models.catalog import ProductPublic, OfferPublic, Money, Price
 router = APIRouter(tags=["catalog"])  # публичные ручки каталога
 
 
+def _convert_category_path_to_api_format(category_path: str) -> str:
+    """Преобразует путь категории из БД в формат API (apparel/men/...)"""
+    if not category_path:
+        return None
+    
+    # Убираем начальный и конечный слеш
+    path = category_path.strip("/")
+    
+    # Разбиваем на части
+    parts = path.split("/")
+    
+    # Маппинг русских названий на английские коды
+    category_mapping = {
+        "clothing": "apparel",
+        "shoes": "shoes", 
+        "accessories": "accessories",
+        "mens-clothing": "men",
+        "womens-clothing": "women",
+        "kids-clothing": "kids",
+        "mens-shoes": "men",
+        "womens-shoes": "women", 
+        "kids-shoes": "kids",
+        "mens-tops": "tops",
+        "mens-bottoms": "bottoms",
+        "mens-outerwear": "outerwear",
+        "womens-tops": "tops",
+        "womens-bottoms": "bottoms", 
+        "womens-dresses": "dresses",
+        "kids-tops": "tops",
+        "kids-bottoms": "bottoms"
+    }
+    
+    # Преобразуем каждую часть
+    api_parts = []
+    for part in parts:
+        if part in category_mapping:
+            api_parts.append(category_mapping[part])
+        else:
+            # Если нет маппинга, используем как есть
+            api_parts.append(part)
+    
+    return "/".join(api_parts)
+
+
 def _generate_etag(data: list) -> str:
     """Генерирует ETag для списка данных"""
     content = json.dumps(data, sort_keys=True, default=str)
@@ -41,9 +85,13 @@ def list_catalog_products(q: Optional[str] = Query(default=None), response: Resp
         t_products = Table("products", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
+        t_categories = Table("categories", md, autoload_with=s.bind)
         
-        # Сначала получаем все продукты
-        stmt = select(t_products)
+        # Получаем продукты с информацией о категориях
+        stmt = (
+            select(t_products, t_categories.c.title.label("category_title"), t_categories.c.path.label("category_path"))
+            .outerjoin(t_categories, t_products.c.category_id == t_categories.c.id)
+        )
         
         if q and hasattr(t_products.c, "title"):
             stmt = stmt.where(t_products.c.title.ilike(f"%{q}%"))
@@ -54,6 +102,18 @@ def list_catalog_products(q: Optional[str] = Query(default=None), response: Resp
         for product_row in product_rows:
             product_data = dict(product_row)
             product_id = product_data["id"]
+            
+            # Получаем название категории и путь
+            category_title = product_data.get("category_title")
+            category_path = product_data.get("category_path")
+            
+            if category_title:
+                product_data["category"] = category_title
+                # Преобразуем путь категории в формат API
+                product_data["primary_category_path"] = _convert_category_path_to_api_format(category_path)
+            else:
+                product_data["category"] = None
+                product_data["primary_category_path"] = None
             
             # Находим минимальную цену для продукта
             min_price_stmt = (

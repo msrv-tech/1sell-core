@@ -36,7 +36,7 @@ class TestFacetsFiltering:
     
     def test_facets_filter_by_category(self):
         """Тест фильтрации фасетов по категории"""
-        response = client.get("/api/v1/catalog/facets?category=Мужская одежда")
+        response = client.get("/api/v1/catalog/facets?category=mens-clothing")
         assert response.status_code == 200
         
         data = response.json()
@@ -84,7 +84,7 @@ class TestFacetsFiltering:
     
     def test_facets_combined_filters(self):
         """Тест комбинированной фильтрации"""
-        response = client.get("/api/v1/catalog/facets?category=Мужская одежда&brand=ComfortWear")
+        response = client.get("/api/v1/catalog/facets?category=mens-clothing&brand=ComfortWear")
         assert response.status_code == 200
         
         data = response.json()

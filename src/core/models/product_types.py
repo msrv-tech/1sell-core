@@ -42,3 +42,7 @@ class FacetsResponse(BaseModel):
     facets: Dict[str, List[FacetBucket]] = Field(
         description="Словарь: код атрибута → массив бакетов"
     )
+    total_offers: int = Field(
+        default=0,
+        description="Общее количество оферов в выборке"
+    )

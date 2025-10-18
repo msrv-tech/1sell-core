@@ -27,6 +27,7 @@ class ProductPublic(BaseModel):
     title: str = Field(description="Название")
     brand: Optional[str] = Field(default=None, description="Бренд")
     category: Optional[str] = Field(default=None, description="Категория")
+    primary_category_path: Optional[str] = Field(default=None, description="Путь основной категории (apparel/men/...)")
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     min_price: Optional[Money] = Field(default=None, description="Минимальная цена")
     primary_image_url: Optional[str] = Field(default=None, description="URL основного изображения")

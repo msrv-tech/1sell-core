@@ -44,6 +44,7 @@ def list_facets(
             select(t_offers.c.id, t_offers.c.product_id, t_offers.c.sku)
             .select_from(t_offers)
             .join(t_products, t_offers.c.product_id == t_products.c.id)
+            .outerjoin(t_categories, t_products.c.category_id == t_categories.c.id)
         )
         
         # Добавляем join с ценами если нужна фильтрация по цене
@@ -55,11 +56,9 @@ def list_facets(
             # Поддержка иерархических категорий
             if category.startswith('/') and category.endswith('/'):
                 # Фильтр по пути категории (например: /clothing/mens-clothing/)
-                base_query = base_query.join(t_categories, t_products.c.category_id == t_categories.c.id)
                 base_query = base_query.where(t_categories.c.path == category)
             else:
                 # Фильтр по ID категории или коду
-                base_query = base_query.join(t_categories, t_products.c.category_id == t_categories.c.id)
                 base_query = base_query.where(
                     or_(
                         t_categories.c.id == category,
@@ -85,7 +84,7 @@ def list_facets(
         offer_ids = [row["id"] for row in offers_rows]
         
         if not offer_ids:
-            return FacetsResponse(facets={})
+            return FacetsResponse(facets={}, total_offers=0)
         
         facets = {}
         
@@ -168,4 +167,4 @@ def list_facets(
                 category_buckets.append(FacetBucket(value=row["title"], count=row["count"]))
             facets["category"] = category_buckets
         
-        return FacetsResponse(facets=facets)
+        return FacetsResponse(facets=facets, total_offers=len(offer_ids))
