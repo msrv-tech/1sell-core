@@ -59,11 +59,14 @@ def list_facets(
                 # Пути в базе хранятся с ведущим /
                 base_query = base_query.where(t_categories.c.path == category)
             else:
-                # Фильтр по ID категории или code
+                # Фильтр по ID категории или code с поддержкой иерархии
+                # Если категория не найдена по точному совпадению, ищем по пути
                 base_query = base_query.where(
                     or_(
                         t_categories.c.id == category,
-                        t_categories.c.code == category
+                        t_categories.c.code == category,
+                        t_categories.c.path.like(f"/{category}/%"),  # Подкатегории
+                        t_categories.c.path == f"/{category}/"       # Точное совпадение пути
                     )
                 )
         
