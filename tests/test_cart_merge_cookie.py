@@ -15,7 +15,7 @@ def test_cart_merge_cookie_to_user():
     # Получаем тестовые оферы
     test_offers = get_test_offers_for_cart()
     offer1_id = "MH003-M-Черный"  # Толстовка M черная - 2499 руб
-    offer2_id = "MSN001-42"        # Кроссовки 42 - 4599 руб
+    offer2_id = "MSN001-40"        # Кроссовки 40 - 4599 руб
 
     # Очищаем корзины
     ensure_clean_cart("g-merge-test")

@@ -28,13 +28,13 @@ def get_test_offers_for_cart() -> Dict[str, Dict[str, Any]]:
             "currency": "RUB",
             "description": "Толстовка L черная"
         },
-        "MSN001-42": {
-            "id": "MSN001-42",
+        "MSN001-40": {
+            "id": "MSN001-40",
             "product_id": "mens-sneakers",
-            "sku": "MSN001-42", 
+            "sku": "MSN001-40", 
             "price": 4599.0,
             "currency": "RUB",
-            "description": "Кроссовки 42 размер"
+            "description": "Кроссовки 40 размер"
         }
     }
 
