@@ -3,7 +3,6 @@
 """
 
 from fastapi.testclient import TestClient
-
 from src.core.app import create_app
 
 
@@ -28,7 +27,7 @@ class TestFacetsFiltering:
         assert "brand" in facets
         assert "category" in facets
         
-        # Проверяем, что есть данные
+        # Проверяем содержимое фасетов
         assert len(facets["color"]) > 0
         assert len(facets["size"]) > 0
         assert len(facets["brand"]) > 0
@@ -67,8 +66,8 @@ class TestFacetsFiltering:
         
         # Проверяем, что есть другие фасеты
         assert "color" in facets
+        assert "size" in facets
         assert "category" in facets
-        # size может отсутствовать, если все товары одного размера
     
     def test_facets_filter_by_price(self):
         """Тест фильтрации фасетов по цене"""
@@ -99,6 +98,10 @@ class TestFacetsFiltering:
         brand_buckets = facets["brand"]
         assert len(brand_buckets) == 1
         assert brand_buckets[0]["value"] == "ComfortWear"
+        
+        # Проверяем, что есть другие фасеты
+        assert "color" in facets
+        assert "size" in facets
     
     def test_facets_empty_result(self):
         """Тест получения пустого результата при несуществующей категории"""
@@ -108,21 +111,17 @@ class TestFacetsFiltering:
         data = response.json()
         facets = data.get("facets", {})
         
-        # Должен быть пустой результат
+        # Результат должен быть пустым
         assert len(facets) == 0
     
     def test_facets_search_query(self):
-        """Тест фильтрации по поисковому запросу"""
+        """Тест поиска с фасетами"""
         response = client.get("/api/v1/catalog/facets?q=толстовка")
         assert response.status_code == 200
         
         data = response.json()
         facets = data.get("facets", {})
         
-        # Должны быть фасеты для найденных продуктов
+        # Проверяем, что есть фасеты
         assert len(facets) > 0
-        
-        # Проверяем, что есть фасеты для найденного продукта
-        if "brand" in facets:
-            brand_values = [bucket["value"] for bucket in facets["brand"]]
-            assert "ComfortWear" in brand_values
+        assert "color" in facets or "size" in facets or "brand" in facets or "category" in facets

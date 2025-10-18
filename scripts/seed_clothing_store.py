@@ -392,11 +392,11 @@ class ClothingStoreSeeder:
                 "description": "Удобные кроссовки для повседневной носки. Амортизация и поддержка стопы.",
                 "images": [],
                 "offers": [
-                    {"sku": "MSN001-40", "size": "40", "price": 4599, "stock": 15},
-                    {"sku": "MSN001-41", "size": "41", "price": 4599, "stock": 20},
-                    {"sku": "MSN001-42", "size": "42", "price": 4599, "stock": 25},
-                    {"sku": "MSN001-43", "size": "43", "price": 4599, "stock": 22},
-                    {"sku": "MSN001-44", "size": "44", "price": 4599, "stock": 18},
+                    {"sku": "MSN001-40", "shoe_size": "40", "price": 4599, "stock": 15},
+                    {"sku": "MSN001-41", "shoe_size": "41", "price": 4599, "stock": 20},
+                    {"sku": "MSN001-42", "shoe_size": "42", "price": 4599, "stock": 25},
+                    {"sku": "MSN001-43", "shoe_size": "43", "price": 4599, "stock": 22},
+                    {"sku": "MSN001-44", "shoe_size": "44", "price": 4599, "stock": 18},
                 ]
             },
             {
@@ -408,11 +408,11 @@ class ClothingStoreSeeder:
                 "description": "Элегантные туфли на среднем каблуке. Удобные для длительной носки.",
                 "images": [],
                 "offers": [
-                    {"sku": "WH001-35", "size": "35", "price": 3899, "stock": 12},
-                    {"sku": "WH001-36", "size": "36", "price": 3899, "stock": 18},
-                    {"sku": "WH001-37", "size": "37", "price": 3899, "stock": 20},
-                    {"sku": "WH001-38", "size": "38", "price": 3899, "stock": 15},
-                    {"sku": "WH001-39", "size": "39", "price": 3899, "stock": 10},
+                    {"sku": "WH001-35", "shoe_size": "35", "price": 3899, "stock": 12},
+                    {"sku": "WH001-36", "shoe_size": "36", "price": 3899, "stock": 18},
+                    {"sku": "WH001-37", "shoe_size": "37", "price": 3899, "stock": 20},
+                    {"sku": "WH001-38", "shoe_size": "38", "price": 3899, "stock": 15},
+                    {"sku": "WH001-39", "shoe_size": "39", "price": 3899, "stock": 10},
                 ]
             },
         ]
@@ -512,16 +512,16 @@ class ClothingStoreSeeder:
                         "enum_values": ["Черный", "Белый", "Коричневый", "Серый", "Синий"]
                     },
                     {
-                        "code": "size",
+                        "code": "shoe_size",
                         "scope": "offer",
-                        "type": "number",
-                        "title": "Размер",
+                        "type": "enum",
+                        "title": "Размер обуви",
                         "required": True,
                         "facetable": True,
-                        "unit": "EU"
+                        "enum_values": ["35", "36", "37", "38", "39", "40", "41", "42", "43", "44"]
                     }
                 ],
-                "variant_axes": ["color", "size"]
+                "variant_axes": ["color", "shoe_size"]
             }
         ]
         
@@ -770,6 +770,12 @@ class ClothingStoreSeeder:
                             "sku": offer_data["sku"],
                             "images": json.dumps(offer_images),
                             "videos": json.dumps([]),
+                            "attributes": json.dumps({
+                                "size": offer_data.get("size"),
+                                "shoe_size": offer_data.get("shoe_size"),
+                                "color": offer_data.get("color"),
+                                "material": offer_data.get("material")
+                            }, ensure_ascii=False),
                             "updated_at": datetime.now(timezone.utc)
                         }
                         
