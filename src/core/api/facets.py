@@ -56,9 +56,8 @@ def list_facets(
             # Поддержка иерархических категорий
             if category.startswith('/') and category.endswith('/'):
                 # Фильтр по пути категории (например: /clothing/mens-clothing/)
-                # Убираем ведущий / для соответствия контрактам
-                category_path = category[1:] if category.startswith('/') else category
-                base_query = base_query.where(t_categories.c.path == category_path)
+                # Пути в базе хранятся с ведущим /
+                base_query = base_query.where(t_categories.c.path == category)
             else:
                 # Фильтр по ID категории или code
                 base_query = base_query.where(
