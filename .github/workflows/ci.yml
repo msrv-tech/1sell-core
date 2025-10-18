@@ -55,4 +55,5 @@ jobs:
           RUN_DB_TESTS: '1'
         run: |
           alembic upgrade head
+          python scripts/seed_clothing_store.py
           pytest -q
