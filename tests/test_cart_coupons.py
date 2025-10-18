@@ -12,7 +12,7 @@ def test_apply_coupon_positive_and_negative():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
+    get_test_offers_for_cart()
     offer_id = "MH003-M-Черный"  # Толстовка M черная - 2499 руб
     
     guest = "g-coupons"

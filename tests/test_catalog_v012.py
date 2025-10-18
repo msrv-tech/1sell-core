@@ -1,10 +1,9 @@
 """Тесты для Catalog API версии 0.1.12"""
 from __future__ import annotations
 
-import json
 from fastapi.testclient import TestClient
 from src.core.app import create_app
-from test_utils import setup_test_images, clear_test_images, set_empty_test_images, get_test_products
+from test_utils import setup_test_images, clear_test_images
 
 client = TestClient(create_app())
 

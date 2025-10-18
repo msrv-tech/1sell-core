@@ -19,7 +19,7 @@ def test_catalog_products_with_primary_image():
     products = response.json()
 
     # Используем реальный продукт из сида одежды
-    test_products = get_test_products()
+    get_test_products()
     product_id = "mens-hoodie"
     
     product = next((p for p in products if p["id"] == product_id), None)
@@ -38,7 +38,7 @@ def test_catalog_products_without_images():
     assert response.status_code == 200
     products = response.json()
 
-    test_products = get_test_products()
+    get_test_products()
     product_id = "mens-hoodie"
     
     product = next((p for p in products if p["id"] == product_id), None)
@@ -57,7 +57,7 @@ def test_catalog_products_with_empty_images():
     assert response.status_code == 200
     products = response.json()
 
-    test_products = get_test_products()
+    get_test_products()
     product_id = "mens-hoodie"
     
     product = next((p for p in products if p["id"] == product_id), None)

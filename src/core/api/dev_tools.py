@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import MetaData, Table, delete
 

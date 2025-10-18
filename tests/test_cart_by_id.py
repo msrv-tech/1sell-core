@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
-from cart_test_utils import ensure_clean_cart, get_test_offers_for_cart, setup_test_coupons
+from cart_test_utils import get_test_offers_for_cart, setup_test_coupons
 
 
 client = TestClient(create_app())
@@ -13,7 +13,7 @@ def test_cart_workflow_by_id():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
+    get_test_offers_for_cart()
     offer1_id = "MH003-M-Черный"  # Толстовка M черная - 2499 руб
     offer2_id = "MSN001-40"        # Кроссовки 40 - 4599 руб
 
@@ -86,7 +86,7 @@ def test_cart_workflow_by_id_with_coupons():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
+    get_test_offers_for_cart()
     offer_id = "MH003-M-Черный"  # Толстовка M черная - 2499 руб
 
     # 1. Создаем корзину и получаем её ID
@@ -125,8 +125,7 @@ def test_cart_workflow_by_id_negative():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
-    offer_id = "MH003-M-Черный"
+    get_test_offers_for_cart()
 
     # 1. Создаем корзину и получаем её ID
     r1 = client.get("/api/v1/cart")
@@ -168,7 +167,7 @@ def test_cart_workflow_by_id_invalid_cart_id():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
+    get_test_offers_for_cart()
     offer_id = "MH003-M-Черный"
 
     invalid_cart_id = "cart-invalid-id"

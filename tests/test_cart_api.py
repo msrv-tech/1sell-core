@@ -12,7 +12,7 @@ def test_cart_flow_positive_and_etag():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
+    get_test_offers_for_cart()
     offer1_id = "MH003-M-Черный"  # Толстовка M черная - 2499 руб
     offer2_id = "MSN001-40"        # Кроссовки 40 - 4599 руб
 
@@ -77,7 +77,7 @@ def test_cart_flow_negative():
     setup_test_coupons()
     
     # Получаем тестовые оферы
-    test_offers = get_test_offers_for_cart()
+    get_test_offers_for_cart()
     offer_id = "MH003-M-Черный"
 
     guest = "g-negativetest"

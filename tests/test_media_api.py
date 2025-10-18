@@ -1,6 +1,5 @@
 """Тесты для медиа API"""
 from fastapi.testclient import TestClient
-import json
 
 from src.core.app import create_app
 

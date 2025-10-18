@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, Any, List
+from typing import Dict, Any
 from fastapi.testclient import TestClient
 from sqlalchemy import MetaData, Table, update
 from src.core.db import session_scope

@@ -6,8 +6,6 @@ Create Date: 2025-10-18 02:12:00.000000
 
 """
 from alembic import op
-import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = '0027_normalize_offers_attributes'
