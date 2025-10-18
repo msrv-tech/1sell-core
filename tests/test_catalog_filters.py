@@ -163,13 +163,13 @@ def test_catalog_filter_by_category():
 
 def test_catalog_filter_by_category_men():
     """Тест фильтрации по мужской одежде"""
-    response = client.get("/api/v1/catalog/products?category=apparel/men")
+    response = client.get("/api/v1/catalog/products?category=clothing/mens-clothing")
     assert response.status_code == 200
     products = response.json()
-    assert len(products) == 5  # Должно быть 5 товаров мужской одежды
-    # Проверяем что все товары имеют primary_category_path = "apparel/men"
+    assert len(products) == 3  # Должно быть 3 товара мужской одежды
+    # Проверяем что все товары имеют primary_category_path = "clothing/mens-clothing"
     for product in products:
-        assert product["primary_category_path"] == "apparel/men"
+        assert product["primary_category_path"] == "clothing/mens-clothing"
 
 
 def test_catalog_filter_by_category_and_attributes():
@@ -178,7 +178,7 @@ def test_catalog_filter_by_category_and_attributes():
     response = client.get(
         "/api/v1/catalog/products",
         params={
-            "category": "apparel/men",
+            "category": "clothing/mens-clothing",
             "filters": json.dumps(filters)
         }
     )
@@ -186,43 +186,43 @@ def test_catalog_filter_by_category_and_attributes():
     products = response.json()
     assert len(products) == 1  # Должна быть только серая толстовка
     assert products[0]["id"] == "mens-hoodie"
-    assert products[0]["primary_category_path"] == "apparel/men"
+    assert products[0]["primary_category_path"] == "clothing/mens-clothing"
 
 
 def test_catalog_hierarchical_filtering():
     """Тест иерархической фильтрации по категориям"""
     # Фильтрация по родительской категории должна включать подкатегории
-    response = client.get("/api/v1/catalog/products?category=apparel/men")
+    response = client.get("/api/v1/catalog/products?category=clothing/mens-clothing")
     assert response.status_code == 200
     products = response.json()
-    assert len(products) == 5  # Должно быть 5 товаров мужской одежды
+    assert len(products) == 3  # Должно быть 3 товара мужской одежды
     
-    # Проверяем что все товары принадлежат к категории apparel/men
+    # Проверяем что все товары принадлежат к категории clothing/mens-clothing
     for product in products:
-        assert product["primary_category_path"] == "apparel/men"
+        assert product["primary_category_path"] == "clothing/mens-clothing"
 
 
 def test_catalog_hierarchical_filtering_subcategory():
     """Тест фильтрации по подкатегории"""
-    response = client.get("/api/v1/catalog/products?category=apparel/men")
+    response = client.get("/api/v1/catalog/products?category=clothing/mens-clothing")
     assert response.status_code == 200
     products = response.json()
-    assert len(products) == 5  # Должно быть 5 товаров мужской одежды
-    # Проверяем что все товары имеют primary_category_path = "apparel/men"
+    assert len(products) == 3  # Должно быть 3 товара мужской одежды
+    # Проверяем что все товары имеют primary_category_path = "clothing/mens-clothing"
     for product in products:
-        assert product["primary_category_path"] == "apparel/men"
+        assert product["primary_category_path"] == "clothing/mens-clothing"
 
 
 def test_catalog_hierarchical_filtering_root():
-    """Тест фильтрации по корневой категории apparel"""
-    response = client.get("/api/v1/catalog/products?category=apparel")
+    """Тест фильтрации по корневой категории clothing"""
+    response = client.get("/api/v1/catalog/products?category=clothing")
     assert response.status_code == 200
     products = response.json()
     assert len(products) >= 8  # Должно быть минимум 8 товаров (все товары одежды)
     
-    # Проверяем что все товары принадлежат к категории apparel или её подкатегориям
+    # Проверяем что все товары принадлежат к категории clothing или её подкатегориям
     for product in products:
-        assert product["primary_category_path"].startswith("apparel")
+        assert product["primary_category_path"].startswith("clothing")
 
 
 def test_catalog_hierarchical_filtering_with_attributes():
@@ -231,16 +231,16 @@ def test_catalog_hierarchical_filtering_with_attributes():
     response = client.get(
         "/api/v1/catalog/products",
         params={
-            "category": "apparel/men",
+            "category": "clothing/mens-clothing",
             "filters": json.dumps(filters)
         }
     )
     assert response.status_code == 200
     products = response.json()
-    # Должны быть товары черного цвета из категории apparel/men
+    # Должны быть товары черного цвета из категории clothing/mens-clothing
     assert len(products) >= 1
     for product in products:
-        assert product["primary_category_path"] == "apparel/men"
+        assert product["primary_category_path"] == "clothing/mens-clothing"
 
 
 def test_catalog_filter_by_nonexistent_category():

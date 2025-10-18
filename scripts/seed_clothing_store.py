@@ -770,12 +770,12 @@ class ClothingStoreSeeder:
                             "sku": offer_data["sku"],
                             "images": json.dumps(offer_images),
                             "videos": json.dumps([]),
-                            "attributes": json.dumps({
+                            "attributes": {
                                 "size": offer_data.get("size"),
                                 "shoe_size": offer_data.get("shoe_size"),
                                 "color": offer_data.get("color"),
                                 "material": offer_data.get("material")
-                            }, ensure_ascii=False),
+                            },
                             "updated_at": datetime.now(timezone.utc)
                         }
                         
