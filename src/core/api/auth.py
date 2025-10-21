@@ -169,6 +169,10 @@ def login(req: LoginRequest):
         email_otps = EmailOtpsRepository(s)
         refresh_tokens = RefreshTokensRepository(s)
 
+        # Проверяем способ аутентификации
+        if not req.otp_code and not req.password:
+            raise HTTPException(status_code=400, detail="password_or_otp_required")
+
         user = users.get_by_email(str(req.email))
         if not user:
             raise HTTPException(status_code=401, detail="invalid_credentials")
