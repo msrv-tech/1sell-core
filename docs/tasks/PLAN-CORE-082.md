@@ -3,7 +3,7 @@ id: PLAN-CORE-082
 repo: 1sell-platform
 title: CORE — Реализовать мета‑эндпоинт /meta/auth-config
 plan_ref: PLAN-CORE-082
-status: backlog
+status: completed
 ---
 
 ### Задача

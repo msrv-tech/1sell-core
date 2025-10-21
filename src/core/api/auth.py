@@ -8,6 +8,7 @@ from typing import Optional  # noqa: F401 - kept for forward compatibility
 import secrets
 
 from fastapi import APIRouter, HTTPException, Header, Request, Response, Depends
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr
 
 from ..db import session_scope
@@ -61,6 +62,13 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     refresh_token: str
     expires_in: int  # В секундах
+
+
+class AuthConfig(BaseModel):
+    auth_mode: str  # "otp" или "password"
+    oauth_providers: list[str]  # ["google", "vk"]
+    access_ttl_seconds: int  # TTL access токена в секундах
+    refresh_ttl_seconds: int  # TTL refresh токена в секундах
 
 
 class UserProfile(BaseModel):
@@ -336,5 +344,7 @@ def get_current_user(access_token: str = Header(alias="Authorization")) -> dict:
 def get_me(current_user: dict = Depends(get_current_user)):
     """Возвращает профиль текущего пользователя"""
     return UserProfile(**current_user)
+
+
 
 

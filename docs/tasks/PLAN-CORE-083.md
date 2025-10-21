@@ -3,7 +3,7 @@ id: PLAN-CORE-083
 repo: 1sell-platform
 title: CORE — Email OTP: генерация, хранение, подтверждение
 plan_ref: PLAN-CORE-083
-status: backlog
+status: completed
 ---
 
 ### Задача

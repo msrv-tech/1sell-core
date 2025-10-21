@@ -3,7 +3,7 @@ id: PLAN-CORE-085
 repo: 1sell-platform
 title: CORE — Токены: выдача, ротация refresh, отзыв
 plan_ref: PLAN-CORE-085
-status: backlog
+status: completed
 ---
 
 ### Задача

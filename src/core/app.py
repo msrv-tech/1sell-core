@@ -158,6 +158,12 @@ def create_app() -> FastAPI:
         from .api.oauth_vk import router as oauth_vk_router  # type: ignore
 
         app.include_router(oauth_vk_router, prefix="/api/v1")
+        from .api.meta import router as meta_router  # type: ignore
+
+        app.include_router(meta_router, prefix="/api/v1")
+        from .api.oauth_unified import router as oauth_unified_router  # type: ignore
+
+        app.include_router(oauth_unified_router, prefix="/api/v1")
     except Exception:
         pass
 

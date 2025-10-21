@@ -3,7 +3,7 @@ id: PLAN-CORE-087
 repo: 1sell-platform
 title: CORE — Реализовать GET /catalog/categories/tree
 plan_ref: PLAN-CORE-087
-status: backlog
+status: completed
 ---
 
 ### Задача

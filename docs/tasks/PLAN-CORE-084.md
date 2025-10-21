@@ -3,7 +3,7 @@ id: PLAN-CORE-084
 repo: 1sell-platform
 title: CORE — OAuth Google/VK без заглушек
 plan_ref: PLAN-CORE-084
-status: backlog
+status: completed
 ---
 
 ### Задача
