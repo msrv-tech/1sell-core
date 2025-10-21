@@ -3,7 +3,7 @@ id: PLAN-CORE-081
 repo: 1sell-platform
 title: Спринт CORE — Аутентификация и личный кабинет
 plan_ref: PLAN-CORE-081
-status: backlog
+status: completed
 ---
 
 ## Цели
