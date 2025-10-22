@@ -99,7 +99,101 @@ def list_facets(
 
         facets = {}
 
-        # 1. Фасеты для атрибутов уровня offer (цвет, размер) из JSONB
+        # 1. Фасеты для атрибутов уровня product (бренд) из JSONB
+        product_facetable_attrs_stmt = (
+            select(t_attribute_definitions)
+            .where(t_attribute_definitions.c.scope == "product")
+            .where(t_attribute_definitions.c.facetable)
+        )
+        product_facetable_attrs_rows = (
+            s.execute(product_facetable_attrs_stmt).mappings().all()
+        )
+
+        # Группируем атрибуты продуктов по коду
+        product_attr_groups = {}
+        for attr_row in product_facetable_attrs_rows:
+            attr_code = attr_row["code"]
+            if attr_code not in product_attr_groups:
+                product_attr_groups[attr_code] = []
+            product_attr_groups[attr_code].append(attr_row)
+
+        for attr_code, attr_definitions in product_attr_groups.items():
+            # Получаем уникальные значения атрибута из продуктов
+            product_attr_facets_stmt = text("""
+                SELECT 
+                    jsonb_each_text.value as attr_value,
+                    COUNT(DISTINCT products.id) as count
+                FROM products,
+                     LATERAL jsonb_each_text(attributes) as jsonb_each_text
+                WHERE products.id IN (
+                    SELECT DISTINCT offers.product_id 
+                    FROM offers 
+                    WHERE offers.id = ANY(:offer_ids)
+                )
+                  AND attributes IS NOT NULL
+                  AND jsonb_each_text.key = :attr_code
+                  AND jsonb_each_text.value IS NOT NULL
+                GROUP BY jsonb_each_text.value
+                ORDER BY jsonb_each_text.value
+            """)
+
+            product_attr_facets_rows = (
+                s.execute(
+                    product_attr_facets_stmt,
+                    {
+                        "offer_ids": offer_ids,
+                        "attr_code": attr_code,
+                    },
+                )
+                .mappings()
+                .all()
+            )
+
+            buckets = []
+            for row in product_attr_facets_rows:
+                attr_value = row["attr_value"]
+
+                # Парсим JSONB значение атрибута
+                try:
+                    if isinstance(attr_value, str):
+                        parsed_value = (
+                            json.loads(attr_value)
+                            if attr_value.startswith("{")
+                            else attr_value
+                        )
+                    else:
+                        parsed_value = attr_value
+
+                    # Извлекаем slug и label_ru из канонического атрибута
+                    if isinstance(parsed_value, dict) and "value_slug" in parsed_value:
+                        value_slug = parsed_value["value_slug"]
+                        value_label_ru = parsed_value["value_label_ru"]
+                    else:
+                        # Простое значение - нормализуем в slug
+                        value_slug = normalize_slug(str(parsed_value))
+                        value_label_ru = str(parsed_value)
+
+                    buckets.append(
+                        FacetBucket(
+                            value_slug=value_slug,
+                            value_label_ru=value_label_ru,
+                            count=row["count"],
+                        )
+                    )
+                except (ValueError, TypeError):
+                    # Если не удалось распарсить, нормализуем как есть
+                    buckets.append(
+                        FacetBucket(
+                            value_slug=normalize_slug(str(attr_value)),
+                            value_label_ru=str(attr_value),
+                            count=row["count"],
+                        )
+                    )
+
+            if buckets:
+                facets[attr_code] = buckets
+
+        # 2. Фасеты для атрибутов уровня offer (цвет, размер) из JSONB
         # Используем одну агрегацию через jsonb_each_text для устранения N+1 запросов
         # и containment операторы для использования GIN индексов
         facetable_attrs_stmt = (
@@ -209,7 +303,7 @@ def list_facets(
             if buckets:
                 facets[attr_code] = buckets
 
-        # 2. Фасет для категорий
+        # 3. Фасет для категорий
         categories_stmt = (
             select(t_categories.c.title, func.count(t_offers.c.id).label("count"))
             .select_from(t_offers)

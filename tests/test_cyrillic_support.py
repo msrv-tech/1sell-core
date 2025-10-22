@@ -13,6 +13,61 @@ client = TestClient(app)
 class TestCyrillicSupport:
     """Тесты поддержки кириллицы и канонических атрибутов"""
 
+    def test_brand_facets(self):
+        """Тест фасетов брендов"""
+        response = client.get("/api/v1/catalog/facets")
+        assert response.status_code == 200
+
+        data = response.json()
+        facets = data.get("facets", {})
+
+        # Проверяем, что есть фасет брендов
+        assert "brand" in facets, "Должен быть фасет brand"
+
+        brand_buckets = facets["brand"]
+        assert len(brand_buckets) > 0, "Должны быть бренды"
+
+        # Проверяем структуру фасетов брендов
+        for brand_bucket in brand_buckets:
+            assert "value_slug" in brand_bucket
+            assert "value_label_ru" in brand_bucket
+            assert "count" in brand_bucket
+
+            # Проверяем, что slug не содержит кириллицы
+            assert not any(ord(char) > 127 for char in brand_bucket["value_slug"]), (
+                f"Slug содержит кириллицу: {brand_bucket['value_slug']}"
+            )
+
+            # Проверяем, что count > 0
+            assert brand_bucket["count"] > 0, f"Count должен быть > 0: {brand_bucket}"
+
+    def test_brand_filtering(self):
+        """Тест фильтрации по брендам"""
+        # Получаем список брендов из фасетов
+        response = client.get("/api/v1/catalog/facets")
+        assert response.status_code == 200
+
+        data = response.json()
+        facets = data.get("facets", {})
+
+        if "brand" in facets and facets["brand"]:
+            brand_slug = facets["brand"][0]["value_slug"]
+
+            # Фильтруем по первому бренду
+            response = client.get(
+                f"/api/v1/catalog/products?filters=%7B%22brand%22%3A%5B%22{brand_slug}%22%5D%7D"
+            )
+            assert response.status_code == 200
+
+            products = response.json()
+            assert len(products) > 0, f"Должны быть продукты бренда {brand_slug}"
+
+            # Проверяем, что все продукты имеют правильный бренд
+            for product in products:
+                assert product["attributes"]["brand"] == brand_slug, (
+                    f"Продукт {product['title']} должен иметь бренд {brand_slug}"
+                )
+
     def test_facets_cyrillic_values(self):
         """Тест фасетов с кириллическими значениями"""
         response = client.get("/api/v1/catalog/facets")
