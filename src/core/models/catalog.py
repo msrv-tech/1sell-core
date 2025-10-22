@@ -37,6 +37,9 @@ class ProductPublic(BaseModel):
     primary_image_url: Optional[str] = Field(
         default=None, description="URL основного изображения"
     )
+    attributes: Optional[Dict[str, Any]] = Field(
+        default=None, description="Атрибуты продукта (бренд, материал и т.д.)"
+    )
 
 
 class OfferPublic(BaseModel):

@@ -948,7 +948,9 @@ class ClothingStoreSeeder:
                         "external_id": product_data["external_id"],
                         "title": product_data["title"],
                         "category_id": category_id,
-                        "brand": product_data["brand"],
+                        "attributes": {
+                            "brand": product_data["brand"],
+                        },
                         "images": json.dumps(product_images),
                         "updated_at": datetime.now(timezone.utc),
                     }

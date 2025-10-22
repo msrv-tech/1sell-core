@@ -78,27 +78,48 @@ def list_catalog_products(
                     # Используем простой подход с JSONB оператором ->>
                     from sqlalchemy import or_
 
-                    # Все фильтры применяются к офферам через attributes
-                    filter_conditions = []
+                    # Разделяем фильтры на фильтры продуктов и фильтры офферов
+                    product_filter_conditions = []
+                    offer_filter_conditions = []
 
                     for attr_name, attr_values in filters_data.items():
                         if isinstance(attr_values, list) and attr_values:
-                            attr_conditions = []
-                            for attr_value in attr_values:
-                                attr_conditions.append(
-                                    t_offers.c.attributes.op("->>")(attr_name)
-                                    == attr_value
-                                )
-                            if attr_conditions:
-                                filter_conditions.append(or_(*attr_conditions))
+                            if attr_name == "brand":
+                                # Фильтр по бренду применяется к продуктам
+                                brand_conditions = []
+                                for brand_value in attr_values:
+                                    brand_conditions.append(
+                                        t_products.c.attributes.op("->>")(attr_name)
+                                        == brand_value
+                                    )
+                                if brand_conditions:
+                                    product_filter_conditions.append(
+                                        or_(*brand_conditions)
+                                    )
+                            else:
+                                # Остальные фильтры применяются к офферам
+                                attr_conditions = []
+                                for attr_value in attr_values:
+                                    attr_conditions.append(
+                                        t_offers.c.attributes.op("->>")(attr_name)
+                                        == attr_value
+                                    )
+                                if attr_conditions:
+                                    offer_filter_conditions.append(
+                                        or_(*attr_conditions)
+                                    )
+
+                    # Применяем фильтры к продуктам
+                    if product_filter_conditions:
+                        stmt = stmt.where(*product_filter_conditions)
 
                     # Применяем фильтры к офферам
-                    if filter_conditions:
+                    if offer_filter_conditions:
                         # Получаем product_id офферов, соответствующих фильтрам
                         offers_stmt = (
                             select(t_offers.c.product_id)
                             .distinct()
-                            .where(*filter_conditions)
+                            .where(*offer_filter_conditions)
                         )
                         product_ids = [
                             row[0] for row in s.execute(offers_stmt).fetchall()
@@ -204,8 +225,19 @@ def list_catalog_products(
             # Определяем primary_image_url (первое изображение)
             primary_image_url = images[0] if images else None
 
+            # Обрабатываем атрибуты продукта
+            attributes = product_data.get("attributes", {})
+            if isinstance(attributes, str):
+                # Если attributes - это строка (JSON), парсим её
+                try:
+                    attributes = json.loads(attributes) if attributes else {}
+                except (ValueError, TypeError):
+                    attributes = {}
+            elif not isinstance(attributes, dict):
+                attributes = {}
+
             # Удаляем поля, которые не нужны в ProductPublic
-            fields_to_remove = ["images"]
+            fields_to_remove = ["images", "attributes"]
             product_data_clean = {
                 k: v for k, v in product_data.items() if k not in fields_to_remove
             }
@@ -215,6 +247,7 @@ def list_catalog_products(
                     **product_data_clean,
                     min_price=min_price,
                     primary_image_url=primary_image_url,
+                    attributes=attributes,
                 )
             )
 
