@@ -7,12 +7,14 @@ from pydantic import BaseModel, Field
 
 class Money(BaseModel):
     """Денежная сумма с валютой"""
+
     amount: float = Field(description="Сумма")
     currency: str = Field(default="RUB", description="Валюта")
 
 
 class Price(BaseModel):
     """Цена предложения"""
+
     offer_id: str = Field(description="ID предложения")
     price_type: str = Field(description="Тип цены (regular, sale, etc.)")
     amount: float = Field(description="Сумма")
@@ -22,24 +24,35 @@ class Price(BaseModel):
 
 class ProductPublic(BaseModel):
     """Публичная информация о продукте"""
+
     id: str = Field(description="ID продукта")
     external_id: Optional[str] = Field(default=None, description="Внешний ID")
     title: str = Field(description="Название")
-    brand: Optional[str] = Field(default=None, description="Бренд")
     category: Optional[str] = Field(default=None, description="Категория")
-    primary_category_path: Optional[str] = Field(default=None, description="Путь основной категории (apparel/men/...)")
+    primary_category_path: Optional[str] = Field(
+        default=None, description="Путь основной категории (apparel/men/...)"
+    )
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     min_price: Optional[Money] = Field(default=None, description="Минимальная цена")
-    primary_image_url: Optional[str] = Field(default=None, description="URL основного изображения")
+    primary_image_url: Optional[str] = Field(
+        default=None, description="URL основного изображения"
+    )
 
 
 class OfferPublic(BaseModel):
     """Публичная информация о предложении"""
+
     id: str = Field(description="ID предложения")
     product_id: str = Field(description="ID продукта")
     sku: str = Field(description="SKU")
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     price: Optional[Price] = Field(default=None, description="Цена")
-    images: List[str] = Field(default_factory=list, description="Список URL изображений варианта")
-    videos: List[str] = Field(default_factory=list, description="Список URL видео (YouTube/Vimeo)")
-    attributes: Optional[Dict[str, Any]] = Field(default=None, description="Атрибуты варианта (цвет, размер и т.д.)")
+    images: List[str] = Field(
+        default_factory=list, description="Список URL изображений варианта"
+    )
+    videos: List[str] = Field(
+        default_factory=list, description="Список URL видео (YouTube/Vimeo)"
+    )
+    attributes: Optional[Dict[str, Any]] = Field(
+        default=None, description="Атрибуты варианта (цвет, размер и т.д.)"
+    )
