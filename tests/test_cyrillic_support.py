@@ -150,6 +150,38 @@ class TestCyrillicSupport:
         for offer in offers:
             assert offer["product_id"] == "womens-heels"
 
+    def test_product_detail_endpoint(self):
+        """Тест endpoint для получения детальной информации о продукте"""
+        # Получаем детальную информацию о продукте
+        response = client.get("/api/v1/catalog/products/womens-heels")
+        assert response.status_code == 200
+        
+        product = response.json()
+        assert product["id"] == "womens-heels"
+        assert product["title"] == "Туфли на каблуке женские"
+        assert "description_md" in product
+        assert "description_html" in product
+        assert "offers" in product
+        assert len(product["offers"]) > 0
+        
+        # Проверяем структуру описания
+        assert product["description_md"].startswith("# Туфли на каблуке женские")
+        assert "<h1>Туфли на каблуке женские</h1>" in product["description_html"]
+        
+        # Проверяем структуру офферов
+        offer = product["offers"][0]
+        assert "id" in offer
+        assert "sku" in offer
+        assert "description_md" in offer
+        assert "description_html" in offer
+        assert offer["description_md"].startswith("## Вариант")
+        assert "<h2>Вариант" in offer["description_html"]
+        
+        # Проверяем 404 для несуществующего продукта
+        response = client.get("/api/v1/catalog/products/nonexistent")
+        assert response.status_code == 404
+        assert response.json()["error"]["message"] == "Product not found"
+
     def test_facets_cyrillic_values(self):
         """Тест фасетов с кириллическими значениями"""
         response = client.get("/api/v1/catalog/facets")

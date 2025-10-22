@@ -943,6 +943,21 @@ class ClothingStoreSeeder:
                     # Используем category_id напрямую из данных
                     category_id = product_data["category"]
 
+                    # Создаем описание в Markdown
+                    description_md = f"""# {product_data['title']}
+
+## Описание
+{product_data.get('description', 'Качественный товар от бренда ' + product_data['brand'])}
+
+## Особенности
+- Высокое качество материалов
+- Современный дизайн
+- Удобство в использовании
+
+## Уход
+Следуйте инструкциям по уходу на этикетке изделия.
+"""
+
                     # Создаем продукт
                     product_record = {
                         "id": product_id,
@@ -953,6 +968,7 @@ class ClothingStoreSeeder:
                             "brand": create_canonical_attribute(product_data["brand"]),
                         },
                         "images": json.dumps(product_images),
+                        "description_md": description_md,
                         "updated_at": datetime.now(timezone.utc),
                     }
 
@@ -1000,6 +1016,19 @@ class ClothingStoreSeeder:
                                 offer_data["material"]
                             )
 
+                        # Создаем описание оффера в Markdown
+                        offer_description_md = f"""## Вариант {offer_data['sku']}
+
+**Размер:** {offer_data.get('size', offer_data.get('shoe_size', 'Не указан'))}
+**Цвет:** {offer_data.get('color', 'Не указан')}
+{f"**Материал:** {offer_data.get('material', 'Не указан')}" if offer_data.get('material') else ''}
+
+### Характеристики
+- Точные размеры соответствуют таблице размеров
+- Качественные материалы
+- Проверено на соответствие стандартам
+"""
+
                         offer_record = {
                             "id": offer_id,
                             "product_id": product_id,
@@ -1007,6 +1036,7 @@ class ClothingStoreSeeder:
                             "images": json.dumps(offer_images),
                             "videos": json.dumps([]),
                             "attributes": offer_attributes,
+                            "description_md": offer_description_md,
                             "updated_at": datetime.now(timezone.utc),
                         }
 
