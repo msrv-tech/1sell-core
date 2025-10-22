@@ -54,6 +54,9 @@ def list_catalog_products(
     filters: Optional[str] = Query(
         default=None, description="JSON фильтры по атрибутам"
     ),
+    ids: Optional[str] = Query(
+        default=None, description="Фильтр по ID продуктов (через запятую)"
+    ),
     response: Response = None,
 ) -> list[ProductPublic]:
     md = MetaData()
@@ -139,6 +142,20 @@ def list_catalog_products(
                             return []
             except (ValueError, TypeError):
                 # Если фильтры некорректны, игнорируем их
+                pass
+
+        # Фильтрация по ID продуктов
+        if ids:
+            try:
+                # Парсим список ID (через запятую)
+                product_ids = [id.strip() for id in ids.split(",") if id.strip()]
+                if product_ids:
+                    stmt = stmt.where(t_products.c.id.in_(product_ids))
+                else:
+                    # Если список пустой, возвращаем пустой результат
+                    return []
+            except (ValueError, TypeError):
+                # Если ID некорректны, игнорируем их
                 pass
 
         # Фильтрация по категории (primary_category_path) с поддержкой иерархии

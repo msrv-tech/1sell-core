@@ -111,6 +111,45 @@ class TestCyrillicSupport:
             products = products_response.json()
             assert len(products) > 0, f"Должны быть товары с цветом {color_slug} и размером M"
 
+    def test_catalog_products_by_ids(self):
+        """Тест получения продуктов по ID"""
+        # Получаем один продукт по ID
+        response = client.get("/api/v1/catalog/products?ids=womens-heels")
+        assert response.status_code == 200
+        
+        products = response.json()
+        assert len(products) == 1
+        assert products[0]["id"] == "womens-heels"
+        assert products[0]["title"] == "Туфли на каблуке женские"
+        
+        # Получаем несколько продуктов по ID
+        response = client.get("/api/v1/catalog/products?ids=womens-heels,mens-hoodie")
+        assert response.status_code == 200
+        
+        products = response.json()
+        assert len(products) == 2
+        
+        product_ids = [p["id"] for p in products]
+        assert "womens-heels" in product_ids
+        assert "mens-hoodie" in product_ids
+        
+        # Получаем несуществующий продукт
+        response = client.get("/api/v1/catalog/products?ids=nonexistent")
+        assert response.status_code == 200
+        
+        products = response.json()
+        assert len(products) == 0
+        
+        # Получаем офферы для продукта
+        response = client.get("/api/v1/catalog/offers?product_id=womens-heels")
+        assert response.status_code == 200
+        
+        offers = response.json()
+        assert len(offers) > 0
+        
+        for offer in offers:
+            assert offer["product_id"] == "womens-heels"
+
     def test_facets_cyrillic_values(self):
         """Тест фасетов с кириллическими значениями"""
         response = client.get("/api/v1/catalog/facets")
