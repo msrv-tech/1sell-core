@@ -21,7 +21,7 @@ def test_catalog_without_filters():
 
 def test_catalog_with_color_filter():
     """Тест фильтрации по цвету"""
-    filters = {"color": ["Серый"]}
+    filters = {"color": ["seryy"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={"filters": json.dumps(filters)}
@@ -35,7 +35,7 @@ def test_catalog_with_color_filter():
 
 def test_catalog_with_size_filter():
     """Тест фильтрации по размеру"""
-    filters = {"size": ["M"]}
+    filters = {"size": ["m"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={"filters": json.dumps(filters)}
@@ -47,7 +47,7 @@ def test_catalog_with_size_filter():
 
 def test_catalog_with_multiple_filters():
     """Тест фильтрации по нескольким атрибутам"""
-    filters = {"size": ["M"], "color": ["Серый"]}
+    filters = {"size": ["m"], "color": ["seryy"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={"filters": json.dumps(filters)}
@@ -60,7 +60,7 @@ def test_catalog_with_multiple_filters():
 
 def test_catalog_with_multiple_values():
     """Тест фильтрации по нескольким значениям одного атрибута"""
-    filters = {"color": ["Серый", "Черный"]}
+    filters = {"color": ["seryy", "chernyy"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={"filters": json.dumps(filters)}
@@ -111,7 +111,7 @@ def test_catalog_filter_etag_differs():
     etag1 = response1.headers.get("ETag")
     
     # Запрос с фильтром
-    filters = {"color": ["Серый"]}
+    filters = {"color": ["seryy"]}
     response2 = client.get(
         "/api/v1/catalog/products",
         params={"filters": json.dumps(filters)}
@@ -124,7 +124,7 @@ def test_catalog_filter_etag_differs():
 
 def test_catalog_filter_cache_control():
     """Тест заголовков кеширования"""
-    filters = {"color": ["Серый"]}
+    filters = {"color": ["seryy"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={"filters": json.dumps(filters)}
@@ -174,7 +174,7 @@ def test_catalog_filter_by_category_men():
 
 def test_catalog_filter_by_category_and_attributes():
     """Тест комбинированной фильтрации по категории и атрибутам"""
-    filters = {"color": ["Серый"]}
+    filters = {"color": ["seryy"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={
@@ -227,7 +227,7 @@ def test_catalog_hierarchical_filtering_root():
 
 def test_catalog_hierarchical_filtering_with_attributes():
     """Тест комбинированной иерархической фильтрации с атрибутами"""
-    filters = {"color": ["Черный"]}
+    filters = {"color": ["chernyy"]}
     response = client.get(
         "/api/v1/catalog/products",
         params={

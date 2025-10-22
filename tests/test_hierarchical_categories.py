@@ -200,7 +200,8 @@ class TestHierarchicalCategories:
         
         # Проверяем структуру бакетов категорий
         for bucket in category_buckets:
-            assert "value" in bucket
+            assert "value_slug" in bucket
+            assert "value_label_ru" in bucket
             assert "count" in bucket
             assert isinstance(bucket["count"], int)
     
@@ -217,7 +218,8 @@ class TestHierarchicalCategories:
             category_buckets = facets["category"]
             # Должна быть только одна категория в результатах
             assert len(category_buckets) == 1
-            assert category_buckets[0]["value"] == "Мужская одежда"
+            assert category_buckets[0]["value_slug"] == "muzhskaya-odezhda"
+            assert category_buckets[0]["value_label_ru"] == "Мужская одежда"
     
     def test_facets_filter_by_category_path(self):
         """Тест фасетов с фильтрацией по пути категории"""
@@ -235,4 +237,5 @@ class TestHierarchicalCategories:
             category_buckets = facets["category"]
             # Должна быть только одна категория в результатах
             assert len(category_buckets) == 1
-            assert category_buckets[0]["value"] == "Мужская одежда"
+            assert category_buckets[0]["value_slug"] == "muzhskaya-odezhda"
+            assert category_buckets[0]["value_label_ru"] == "Мужская одежда"

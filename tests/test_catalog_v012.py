@@ -21,7 +21,7 @@ def test_catalog_products_v012_structure():
     if products:
         product = products[0]
         required_fields = ["id", "title"]
-        optional_fields = ["external_id", "brand", "category", "updated_at", "min_price", "primary_image_url"]
+        optional_fields = ["external_id", "category", "updated_at", "min_price", "primary_image_url", "attributes"]
         
         # Проверяем обязательные поля
         for field in required_fields:
@@ -35,6 +35,8 @@ def test_catalog_products_v012_structure():
                     assert isinstance(product[field], dict) or product[field] is None
                 elif field == "updated_at":
                     assert isinstance(product[field], str) or product[field] is None
+                elif field == "attributes":
+                    assert isinstance(product[field], dict) or product[field] is None
                 else:
                     assert isinstance(product[field], str) or product[field] is None
 
@@ -49,10 +51,11 @@ def test_catalog_products_with_brand_category():
     products = response.json()
 
     # Находим продукт с брендом и категорией
-    product_with_brand = next((p for p in products if p.get("brand")), None)
+    product_with_brand = next((p for p in products if p.get("attributes", {}).get("brand")), None)
     assert product_with_brand is not None
-    assert "brand" in product_with_brand
-    assert product_with_brand["brand"] is not None
+    assert "attributes" in product_with_brand
+    assert "brand" in product_with_brand["attributes"]
+    assert product_with_brand["attributes"]["brand"] is not None
     
     # Находим продукт с категорией
     product_with_category = next((p for p in products if p.get("category")), None)

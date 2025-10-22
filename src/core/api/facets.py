@@ -30,6 +30,7 @@ def list_facets(
     q: Optional[str] = Query(default=None, description="Поисковый запрос"),
     price_min: Optional[float] = Query(default=None, description="Минимальная цена"),
     price_max: Optional[float] = Query(default=None, description="Максимальная цена"),
+    filters: Optional[str] = Query(default=None, description="JSON фильтры по атрибутам"),
 ) -> FacetsResponse:
     """Возвращает фасеты для фильтрации каталога"""
     md = MetaData()
@@ -89,6 +90,59 @@ def list_facets(
                 base_query = base_query.where(t_prices.c.amount >= price_min)
             if price_max is not None:
                 base_query = base_query.where(t_prices.c.amount <= price_max)
+
+        # Фильтрация по атрибутам
+        if filters:
+            try:
+                filters_data = json.loads(filters) if filters else {}
+                if isinstance(filters_data, dict) and filters_data:
+                    # Разделяем фильтры на фильтры продуктов и фильтры офферов
+                    product_filter_conditions = []
+                    offer_filter_conditions = []
+
+                    for attr_name, attr_values in filters_data.items():
+                        if isinstance(attr_values, list) and attr_values:
+                            if attr_name == "brand":
+                                # Фильтр по бренду применяется к продуктам
+                                brand_conditions = []
+                                for brand_value in attr_values:
+                                    # Проверяем slug в каноническом атрибуте
+                                    brand_conditions.append(
+                                        t_products.c.attributes.op("->")(
+                                            attr_name
+                                        ).op("->>")(text("'value_slug'"))
+                                        == brand_value
+                                    )
+                                if brand_conditions:
+                                    product_filter_conditions.append(
+                                        or_(*brand_conditions)
+                                    )
+                            else:
+                                # Остальные фильтры применяются к офферам
+                                attr_conditions = []
+                                for attr_value in attr_values:
+                                    # Проверяем slug в каноническом атрибуте
+                                    attr_conditions.append(
+                                        t_offers.c.attributes.op("->")(
+                                            attr_name
+                                        ).op("->>")(text("'value_slug'"))
+                                        == attr_value
+                                    )
+                                if attr_conditions:
+                                    offer_filter_conditions.append(
+                                        or_(*attr_conditions)
+                                    )
+
+                    # Применяем фильтры к продуктам
+                    if product_filter_conditions:
+                        base_query = base_query.where(*product_filter_conditions)
+
+                    # Применяем фильтры к офферам
+                    if offer_filter_conditions:
+                        base_query = base_query.where(*offer_filter_conditions)
+            except (ValueError, TypeError):
+                # Если фильтры некорректны, игнорируем их
+                pass
 
         # Получаем все оферы, соответствующие фильтрам
         offers_rows = s.execute(base_query).mappings().all()
@@ -236,7 +290,7 @@ def list_facets(
             attr_facets_stmt = text("""
                 SELECT 
                     jsonb_each_text.value as attr_value,
-                    COUNT(*) as count
+                    COUNT(DISTINCT offers.product_id) as count
                 FROM offers,
                      LATERAL jsonb_each_text(attributes) as jsonb_each_text
                 WHERE offers.id = ANY(:offer_ids)

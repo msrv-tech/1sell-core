@@ -68,6 +68,49 @@ class TestCyrillicSupport:
                     f"Продукт {product['title']} должен иметь бренд {brand_slug}"
                 )
 
+    def test_dynamic_facets_with_filters(self):
+        """Тест динамических фасетов с фильтрацией"""
+        # Сначала получаем все фасеты
+        response = client.get("/api/v1/catalog/facets")
+        assert response.status_code == 200
+        
+        all_facets = response.json()["facets"]
+        all_brands = all_facets.get("brand", [])
+        all_colors = all_facets.get("color", [])
+        
+        # Проверяем, что есть несколько брендов и цветов
+        assert len(all_brands) > 1, "Должно быть несколько брендов"
+        assert len(all_colors) > 1, "Должно быть несколько цветов"
+        
+        # Фильтруем по размеру M
+        response = client.get("/api/v1/catalog/facets?filters=%7B%22size%22%3A%5B%22m%22%5D%7D")
+        assert response.status_code == 200
+        
+        filtered_facets = response.json()["facets"]
+        filtered_brands = filtered_facets.get("brand", [])
+        filtered_colors = filtered_facets.get("color", [])
+        
+        # Проверяем, что количество брендов и цветов уменьшилось
+        assert len(filtered_brands) < len(all_brands), "Количество брендов должно уменьшиться при фильтрации по размеру"
+        assert len(filtered_colors) < len(all_colors), "Количество цветов должно уменьшиться при фильтрации по размеру"
+        
+        # Проверяем, что все бренды и цвета в отфильтрованных фасетах действительно есть среди товаров размера M
+        for brand in filtered_brands:
+            brand_slug = brand["value_slug"]
+            # Проверяем, что есть товары с этим брендом и размером M
+            products_response = client.get(f"/api/v1/catalog/products?filters=%7B%22size%22%3A%5B%22m%22%5D%2C%22brand%22%3A%5B%22{brand_slug}%22%5D%7D")
+            assert products_response.status_code == 200
+            products = products_response.json()
+            assert len(products) > 0, f"Должны быть товары с брендом {brand_slug} и размером M"
+        
+        for color in filtered_colors:
+            color_slug = color["value_slug"]
+            # Проверяем, что есть товары с этим цветом и размером M
+            products_response = client.get(f"/api/v1/catalog/products?filters=%7B%22size%22%3A%5B%22m%22%5D%2C%22color%22%3A%5B%22{color_slug}%22%5D%7D")
+            assert products_response.status_code == 200
+            products = products_response.json()
+            assert len(products) > 0, f"Должны быть товары с цветом {color_slug} и размером M"
+
     def test_facets_cyrillic_values(self):
         """Тест фасетов с кириллическими значениями"""
         response = client.get("/api/v1/catalog/facets")
