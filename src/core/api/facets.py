@@ -173,6 +173,8 @@ def list_facets(
 
         for attr_code, attr_definitions in product_attr_groups.items():
             # Получаем уникальные значения атрибута из продуктов
+            # Для фасетов брендов нужно применить все фильтры, включая фильтры офферов
+            # Строим подзапрос с теми же фильтрами, что и основной запрос
             product_attr_facets_stmt = text("""
                 SELECT 
                     jsonb_each_text.value as attr_value,
@@ -182,7 +184,14 @@ def list_facets(
                 WHERE products.id IN (
                     SELECT DISTINCT offers.product_id 
                     FROM offers 
-                    WHERE offers.id = ANY(:offer_ids)
+                    JOIN products p ON offers.product_id = p.id
+                    LEFT JOIN categories ON p.category_id = categories.id
+                    LEFT JOIN prices ON offers.id = prices.offer_id
+                    WHERE (:category IS NULL OR categories.path = :category OR categories.path LIKE :category_pattern)
+                      AND (:q IS NULL OR p.title ILIKE :q_pattern)
+                      AND (:price_min IS NULL OR prices.amount >= :price_min)
+                      AND (:price_max IS NULL OR prices.amount <= :price_max)
+                      AND (:offer_filters_applied = false OR offers.id = ANY(:offer_ids))
                 )
                   AND attributes IS NOT NULL
                   AND jsonb_each_text.key = :attr_code
@@ -197,6 +206,13 @@ def list_facets(
                     {
                         "offer_ids": offer_ids,
                         "attr_code": attr_code,
+                        "category": category,
+                        "category_pattern": f"{category}/%" if category else None,
+                        "q": q,
+                        "q_pattern": f"%{q}%" if q else None,
+                        "price_min": price_min,
+                        "price_max": price_max,
+                        "offer_filters_applied": bool(filters),
                     },
                 )
                 .mappings()
