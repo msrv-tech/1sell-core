@@ -11,3 +11,13 @@ step:
   produces: []
   acceptance: []
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-089
+  title: Фильтры и кириллица — канонизация значений, слаги и фасеты
+  task_ref: PLAN-CORE-089
+  depends_on: []
+  produces: []
+  acceptance: []
+```

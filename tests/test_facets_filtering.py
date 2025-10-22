@@ -65,7 +65,8 @@ class TestFacetsFiltering:
         # Проверяем, что в категории только "Мужская одежда"
         category_buckets = facets["category"]
         assert len(category_buckets) == 1
-        assert category_buckets[0]["value"] == "Мужская одежда"
+        assert category_buckets[0]["value_slug"] == "muzhskaya-odezhda"
+        assert category_buckets[0]["value_label_ru"] == "Мужская одежда"
 
         # Проверяем, что есть другие фасеты
         assert "color" in facets
@@ -94,7 +95,8 @@ class TestFacetsFiltering:
         # Проверяем категории
         category_buckets = facets["category"]
         assert len(category_buckets) == 1
-        assert category_buckets[0]["value"] == "Мужская одежда"
+        assert category_buckets[0]["value_slug"] == "muzhskaya-odezhda"
+        assert category_buckets[0]["value_label_ru"] == "Мужская одежда"
 
         # Проверяем, что есть другие фасеты
         assert "color" in facets

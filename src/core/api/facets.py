@@ -7,6 +7,9 @@ import json
 
 from ..db import session_scope
 from ..models.product_types import FacetsResponse, FacetBucket
+from ..utils.slug import (
+    normalize_slug,
+)
 
 
 router = APIRouter(tags=["catalog"])
@@ -134,7 +137,7 @@ def list_facets(
 
             # Используем одну агрегацию через извлечение значений из JSONB
             # Это устраняет N+1 запросы и использует GIN индексы
-            # Теперь attributes содержит правильные JSONB объекты (после нормализации)
+            # Теперь attributes содержит канонические JSONB объекты
             # Используем jsonb_each_text для эффективного использования GIN индекса
             attr_facets_stmt = text("""
                 SELECT 
@@ -145,7 +148,7 @@ def list_facets(
                 WHERE offers.id = ANY(:offer_ids)
                   AND attributes IS NOT NULL
                   AND jsonb_each_text.key = :attr_code
-                  AND jsonb_each_text.value = ANY(:enum_values)
+                  AND jsonb_each_text.value IS NOT NULL
                 GROUP BY jsonb_each_text.value
                 ORDER BY jsonb_each_text.value
             """)
@@ -156,7 +159,6 @@ def list_facets(
                     {
                         "offer_ids": offer_ids,
                         "attr_code": attr_code,
-                        "enum_values": list(all_enum_values),
                     },
                 )
                 .mappings()
@@ -165,7 +167,44 @@ def list_facets(
 
             buckets = []
             for row in attr_facets_rows:
-                buckets.append(FacetBucket(value=row["attr_value"], count=row["count"]))
+                attr_value = row["attr_value"]
+
+                # Парсим JSONB значение атрибута
+                try:
+                    if isinstance(attr_value, str):
+                        parsed_value = (
+                            json.loads(attr_value)
+                            if attr_value.startswith("{")
+                            else attr_value
+                        )
+                    else:
+                        parsed_value = attr_value
+
+                    # Извлекаем slug и label_ru из канонического атрибута
+                    if isinstance(parsed_value, dict) and "value_slug" in parsed_value:
+                        value_slug = parsed_value["value_slug"]
+                        value_label_ru = parsed_value["value_label_ru"]
+                    else:
+                        # Простое значение - нормализуем в slug
+                        value_slug = normalize_slug(str(parsed_value))
+                        value_label_ru = str(parsed_value)
+
+                    buckets.append(
+                        FacetBucket(
+                            value_slug=value_slug,
+                            value_label_ru=value_label_ru,
+                            count=row["count"],
+                        )
+                    )
+                except (ValueError, TypeError):
+                    # Если не удалось распарсить, нормализуем как есть
+                    buckets.append(
+                        FacetBucket(
+                            value_slug=normalize_slug(str(attr_value)),
+                            value_label_ru=str(attr_value),
+                            count=row["count"],
+                        )
+                    )
 
             if buckets:
                 facets[attr_code] = buckets
@@ -186,8 +225,14 @@ def list_facets(
         if categories_rows:
             category_buckets = []
             for row in categories_rows:
+                category_title = row["title"]
+                category_slug = normalize_slug(category_title) if category_title else ""
                 category_buckets.append(
-                    FacetBucket(value=row["title"], count=row["count"])
+                    FacetBucket(
+                        value_slug=category_slug,
+                        value_label_ru=category_title or "",
+                        count=row["count"],
+                    )
                 )
             facets["category"] = category_buckets
 

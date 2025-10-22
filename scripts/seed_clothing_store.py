@@ -18,6 +18,7 @@ from sqlalchemy import MetaData, Table, insert, delete, text
 
 from src.core.db import session_scope
 from src.core.media_client import get_media_client
+from src.core.utils.slug import create_canonical_attribute
 
 # Настройка логирования
 logging.basicConfig(
@@ -949,7 +950,7 @@ class ClothingStoreSeeder:
                         "title": product_data["title"],
                         "category_id": category_id,
                         "attributes": {
-                            "brand": product_data["brand"],
+                            "brand": create_canonical_attribute(product_data["brand"]),
                         },
                         "images": json.dumps(product_images),
                         "updated_at": datetime.now(timezone.utc),
@@ -972,18 +973,40 @@ class ClothingStoreSeeder:
                                 f"  📦 {offer_id}: {len(offer_images)} изображений"
                             )
 
+                        # Создаем канонические атрибуты для оффера
+                        offer_attributes = {}
+
+                        # Размер
+                        if offer_data.get("size"):
+                            offer_attributes["size"] = create_canonical_attribute(
+                                offer_data["size"]
+                            )
+
+                        # Размер обуви
+                        if offer_data.get("shoe_size"):
+                            offer_attributes["shoe_size"] = create_canonical_attribute(
+                                offer_data["shoe_size"]
+                            )
+
+                        # Цвет
+                        if offer_data.get("color"):
+                            offer_attributes["color"] = create_canonical_attribute(
+                                offer_data["color"]
+                            )
+
+                        # Материал
+                        if offer_data.get("material"):
+                            offer_attributes["material"] = create_canonical_attribute(
+                                offer_data["material"]
+                            )
+
                         offer_record = {
                             "id": offer_id,
                             "product_id": product_id,
                             "sku": offer_data["sku"],
                             "images": json.dumps(offer_images),
                             "videos": json.dumps([]),
-                            "attributes": {
-                                "size": offer_data.get("size"),
-                                "shoe_size": offer_data.get("shoe_size"),
-                                "color": offer_data.get("color"),
-                                "material": offer_data.get("material"),
-                            },
+                            "attributes": offer_attributes,
                             "updated_at": datetime.now(timezone.utc),
                         }
 

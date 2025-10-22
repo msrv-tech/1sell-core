@@ -3,12 +3,13 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Query, Response
-from sqlalchemy import MetaData, Table, select, func
+from sqlalchemy import MetaData, Table, select, func, text
 import hashlib
 import json
 
 from ..db import session_scope
 from ..models.catalog import ProductPublic, OfferPublic, Money, Price
+from ..utils.slug import normalize_slug
 
 
 router = APIRouter(tags=["catalog"])  # публичные ручки каталога
@@ -88,8 +89,11 @@ def list_catalog_products(
                                 # Фильтр по бренду применяется к продуктам
                                 brand_conditions = []
                                 for brand_value in attr_values:
+                                    # Проверяем slug в каноническом атрибуте
                                     brand_conditions.append(
-                                        t_products.c.attributes.op("->>")(attr_name)
+                                        t_products.c.attributes.op("->")(attr_name).op(
+                                            "->>"
+                                        )(text("'value_slug'"))
                                         == brand_value
                                     )
                                 if brand_conditions:
@@ -100,8 +104,11 @@ def list_catalog_products(
                                 # Остальные фильтры применяются к офферам
                                 attr_conditions = []
                                 for attr_value in attr_values:
+                                    # Проверяем slug в каноническом атрибуте
                                     attr_conditions.append(
-                                        t_offers.c.attributes.op("->>")(attr_name)
+                                        t_offers.c.attributes.op("->")(attr_name).op(
+                                            "->>"
+                                        )(text("'value_slug'"))
                                         == attr_value
                                     )
                                 if attr_conditions:
@@ -236,6 +243,16 @@ def list_catalog_products(
             elif not isinstance(attributes, dict):
                 attributes = {}
 
+            # Преобразуем канонические атрибуты в простой формат
+            processed_attributes = {}
+            for key, value in attributes.items():
+                if isinstance(value, dict) and "value_slug" in value:
+                    # Канонический атрибут - используем slug
+                    processed_attributes[key] = value["value_slug"]
+                else:
+                    # Простое значение - нормализуем в slug
+                    processed_attributes[key] = normalize_slug(str(value))
+
             # Удаляем поля, которые не нужны в ProductPublic
             fields_to_remove = ["images", "attributes"]
             product_data_clean = {
@@ -247,7 +264,7 @@ def list_catalog_products(
                     **product_data_clean,
                     min_price=min_price,
                     primary_image_url=primary_image_url,
-                    attributes=attributes,
+                    attributes=processed_attributes,
                 )
             )
 
