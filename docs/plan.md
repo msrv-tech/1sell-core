@@ -20,4 +20,5 @@ step:
   depends_on: []
   produces: []
   acceptance: []
+  status: completed
 ```

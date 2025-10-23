@@ -58,6 +58,12 @@ def list_catalog_products(
     ids: Optional[str] = Query(
         default=None, description="Фильтр по ID продуктов (через запятую)"
     ),
+    price_min: Optional[float] = Query(
+        default=None, description="Минимальная цена (в валюте каталога)"
+    ),
+    price_max: Optional[float] = Query(
+        default=None, description="Максимальная цена (в валюте каталога)"
+    ),
     response: Response = None,
 ) -> list[ProductPublic]:
     md = MetaData()
@@ -190,6 +196,32 @@ def list_catalog_products(
 
         if q and hasattr(t_products.c, "title"):
             stmt = stmt.where(t_products.c.title.ilike(f"%{q}%"))
+
+        # Фильтрация по цене
+        if price_min is not None or price_max is not None:
+            # Получаем product_id продуктов, которые соответствуют фильтру по цене
+            price_filter_stmt = (
+                select(t_offers.c.product_id)
+                .distinct()
+                .join(t_prices, t_offers.c.id == t_prices.c.offer_id)
+                .where(t_prices.c.price_type == "regular")
+            )
+            
+            if price_min is not None:
+                price_filter_stmt = price_filter_stmt.where(t_prices.c.amount >= price_min)
+            if price_max is not None:
+                price_filter_stmt = price_filter_stmt.where(t_prices.c.amount <= price_max)
+            
+            # Получаем список product_id, которые соответствуют фильтру по цене
+            price_filtered_product_ids = [
+                row[0] for row in s.execute(price_filter_stmt).fetchall()
+            ]
+            
+            if price_filtered_product_ids:
+                stmt = stmt.where(t_products.c.id.in_(price_filtered_product_ids))
+            else:
+                # Если нет продуктов с указанной ценой, возвращаем пустой результат
+                return []
 
         product_rows = (
             s.execute(stmt.order_by(t_products.c.updated_at.desc().nullslast()))

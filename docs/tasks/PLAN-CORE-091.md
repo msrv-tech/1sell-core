@@ -18,11 +18,11 @@ acceptance:
   - Мёрдж корзины гостя в пользовательскую при логине; консистентные totals/version
   - Заголовки rate-limit и idempotency соблюдаются
 checklist:
-  - [ ] Cookie middleware/фильтр для guest_token/cart_id
-  - [ ] Обновить CRUD корзины на поддержку cart_id param
-  - [ ] Логика merge при логине, конфликты версий
-  - [ ] Тесты: без cookies, с cookies, merge
-status: backlog
+  - [x] Cookie middleware/фильтр для guest_token/cart_id
+  - [x] Обновить CRUD корзины на поддержку cart_id param
+  - [x] Логика merge при логине, конфликты версий
+  - [x] Тесты: без cookies, с cookies, merge
+status: completed
 ---
 
 
