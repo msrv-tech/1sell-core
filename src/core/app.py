@@ -37,8 +37,10 @@ def create_app() -> FastAPI:
         from .mw.user_id import UserIdMiddleware  # type: ignore
 
         app.add_middleware(UserIdMiddleware)
-    except Exception:
-        pass
+    except ImportError as e:
+        print(f"Warning: Failed to import middleware: {e}")
+    except Exception as e:
+        print(f"Warning: Failed to setup middleware: {e}")
 
     # Основные роутеры
     try:
@@ -57,17 +59,23 @@ def create_app() -> FastAPI:
         from .api.catalog import router as catalog_router  # type: ignore
 
         app.include_router(catalog_router, prefix="/api/v1")
+        print("✅ Catalog router loaded")
         from .api.products_list import router as products_router  # type: ignore
 
         app.include_router(products_router, prefix="/api/v1")
+        print("✅ Products router loaded")
         from .api.facets import router as facets_router  # type: ignore
 
         app.include_router(facets_router, prefix="/api/v1")
+        print("✅ Facets router loaded")
         from .api.categories import router as categories_router  # type: ignore
 
         app.include_router(categories_router, prefix="/api/v1")
-    except Exception:
-        pass
+        print("✅ Categories router loaded")
+    except ImportError as e:
+        print(f"❌ Failed to import catalog routers: {e}")
+    except Exception as e:
+        print(f"❌ Failed to setup catalog routers: {e}")
 
     # Батч‑эндпоинты
     try:

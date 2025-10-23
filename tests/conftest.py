@@ -4,9 +4,54 @@ Pytest configuration and fixtures
 import os
 import sys
 import pytest
+from fastapi.routing import APIRoute
 
 # Global flag to ensure seed runs only once
 _seed_executed = False
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _dump_routes():
+    """
+    Fixture to dump all routes for debugging CI issues
+    """
+    from src.core.app import create_app
+    
+    app = create_app()
+    print("\n=== ROUTES IN CI ===")
+    for r in app.routes:
+        if isinstance(r, APIRoute):
+            print(f"{','.join(r.methods)} {r.path}")
+    print("=== END ROUTES ===\n")
+
+
+@pytest.fixture(autouse=True)
+def clean_database():
+    """
+    Fixture to clean database between tests
+    """
+    yield
+    
+    # Clean up after test
+    try:
+        from src.core.db import session_scope
+        from sqlalchemy import MetaData, Table, delete
+        
+        with session_scope() as s:
+            md = MetaData()
+            
+            # Clean cart-related tables
+            tables_to_clean = ['cart_items', 'carts', 'idempotency_keys']
+            for table_name in tables_to_clean:
+                try:
+                    table = Table(table_name, md, autoload_with=s.bind)
+                    s.execute(delete(table))
+                except Exception:
+                    pass  # Table might not exist
+            
+            s.commit()
+    except Exception:
+        pass  # Don't fail tests if cleanup fails
 
 
 @pytest.fixture(scope="session", autouse=True)

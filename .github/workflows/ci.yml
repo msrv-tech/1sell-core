@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.11.9'
 
       - name: Install deps
         run: |
@@ -55,7 +55,10 @@ jobs:
           RUN_DB_TESTS: '1'
           MEDIA_BACKEND: local
           MEDIA_LOCAL_PATH: /tmp/test_media
+          ENV: test
+          API_PREFIX: /api/v1
+          PYTHONPATH: .
         run: |
           alembic upgrade head
           python scripts/seed_clothing_store.py
-          pytest -q
+          pytest -vv --durations=10
