@@ -64,6 +64,10 @@ def list_catalog_products(
     price_max: Optional[float] = Query(
         default=None, description="Максимальная цена (в валюте каталога)"
     ),
+    sort: Optional[str] = Query(
+        default="updated_desc", 
+        description="Сортировка: updated_desc, updated_asc, price_asc, price_desc, title_asc, title_desc"
+    ),
     response: Response = None,
 ) -> list[ProductPublic]:
     md = MetaData()
@@ -223,8 +227,42 @@ def list_catalog_products(
                 # Если нет продуктов с указанной ценой, возвращаем пустой результат
                 return []
 
+        # Определяем сортировку
+        order_clause = None
+        if sort == "updated_desc":
+            order_clause = t_products.c.updated_at.desc().nullslast()
+        elif sort == "updated_asc":
+            order_clause = t_products.c.updated_at.asc().nullslast()
+        elif sort == "title_asc":
+            order_clause = t_products.c.title.asc().nullslast()
+        elif sort == "title_desc":
+            order_clause = t_products.c.title.desc().nullslast()
+        elif sort in ["price_asc", "price_desc"]:
+            # Для сортировки по цене используем подзапрос для получения минимальной цены
+            min_price_subquery = (
+                select(
+                    t_offers.c.product_id,
+                    func.min(t_prices.c.amount).label("min_price")
+                )
+                .select_from(t_offers.join(t_prices, t_offers.c.id == t_prices.c.offer_id))
+                .where(t_prices.c.price_type == "regular")
+                .group_by(t_offers.c.product_id)
+                .subquery()
+            )
+            
+            # Добавляем подзапрос к основному запросу
+            stmt = stmt.outerjoin(min_price_subquery, t_products.c.id == min_price_subquery.c.product_id)
+            
+            if sort == "price_asc":
+                order_clause = min_price_subquery.c.min_price.asc().nullslast()
+            else:
+                order_clause = min_price_subquery.c.min_price.desc().nullslast()
+        else:
+            # По умолчанию сортируем по дате обновления
+            order_clause = t_products.c.updated_at.desc().nullslast()
+
         product_rows = (
-            s.execute(stmt.order_by(t_products.c.updated_at.desc().nullslast()))
+            s.execute(stmt.order_by(order_clause))
             .mappings()
             .all()
         )
