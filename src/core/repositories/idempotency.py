@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone, timedelta
+from typing import Optional
 
 from sqlalchemy import MetaData, Table, select, insert, delete
 from sqlalchemy.orm import Session
@@ -12,7 +13,9 @@ class IdempotencyRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
         md = MetaData()
-        self._idempotency_keys = Table("idempotency_keys", md, autoload_with=session.bind)
+        self._idempotency_keys = Table(
+            "idempotency_keys", md, autoload_with=session.bind
+        )
 
     def _hash_request(self, request_data: dict) -> str:
         """Хэширует данные запроса для проверки идентичности"""
@@ -21,19 +24,19 @@ class IdempotencyRepository:
         return hashlib.sha256(sorted_data.encode("utf-8")).hexdigest()
 
     def create(
-        self, 
-        key: str, 
-        endpoint: str, 
-        user_id: Optional[str], 
+        self,
+        key: str,
+        endpoint: str,
+        user_id: Optional[str],
         request_data: dict,
         response_data: dict,
         status_code: int,
-        ttl_hours: int = 24
+        ttl_hours: int = 24,
     ) -> int:
         """Создает новую запись idempotency"""
         request_hash = self._hash_request(request_data)
         expires_at = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
-        
+
         res = self.session.execute(
             insert(self._idempotency_keys).values(
                 key=key,
@@ -47,7 +50,9 @@ class IdempotencyRepository:
         )
         return int(res.inserted_primary_key[0])
 
-    def get_valid(self, key: str, endpoint: str, user_id: Optional[str], request_data: dict) -> dict | None:
+    def get_valid(
+        self, key: str, endpoint: str, user_id: Optional[str], request_data: dict
+    ) -> dict | None:
         """Получает валидную запись idempotency"""
         request_hash = self._hash_request(request_data)
         now = datetime.now(timezone.utc)
@@ -72,13 +77,15 @@ class IdempotencyRepository:
             if result["response_data"]:
                 result["response_data"] = json.loads(result["response_data"])
             return result
-        
+
         return None
 
     def cleanup_expired(self) -> int:
         """Удаляет истекшие записи"""
         now = datetime.now(timezone.utc)
         result = self.session.execute(
-            delete(self._idempotency_keys).where(self._idempotency_keys.c.expires_at <= now)
+            delete(self._idempotency_keys).where(
+                self._idempotency_keys.c.expires_at <= now
+            )
         )
         return result.rowcount
