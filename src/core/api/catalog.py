@@ -65,8 +65,8 @@ def list_catalog_products(
         default=None, description="Максимальная цена (в валюте каталога)"
     ),
     sort: Optional[str] = Query(
-        default="updated_desc", 
-        description="Сортировка: updated_desc, updated_asc, price_asc, price_desc, title_asc, title_desc"
+        default="updated_desc",
+        description="Сортировка: updated_desc, updated_asc, price_asc, price_desc, title_asc, title_desc",
     ),
     response: Response = None,
 ) -> list[ProductPublic]:
@@ -210,17 +210,21 @@ def list_catalog_products(
                 .join(t_prices, t_offers.c.id == t_prices.c.offer_id)
                 .where(t_prices.c.price_type == "regular")
             )
-            
+
             if price_min is not None:
-                price_filter_stmt = price_filter_stmt.where(t_prices.c.amount >= price_min)
+                price_filter_stmt = price_filter_stmt.where(
+                    t_prices.c.amount >= price_min
+                )
             if price_max is not None:
-                price_filter_stmt = price_filter_stmt.where(t_prices.c.amount <= price_max)
-            
+                price_filter_stmt = price_filter_stmt.where(
+                    t_prices.c.amount <= price_max
+                )
+
             # Получаем список product_id, которые соответствуют фильтру по цене
             price_filtered_product_ids = [
                 row[0] for row in s.execute(price_filter_stmt).fetchall()
             ]
-            
+
             if price_filtered_product_ids:
                 stmt = stmt.where(t_products.c.id.in_(price_filtered_product_ids))
             else:
@@ -242,17 +246,21 @@ def list_catalog_products(
             min_price_subquery = (
                 select(
                     t_offers.c.product_id,
-                    func.min(t_prices.c.amount).label("min_price")
+                    func.min(t_prices.c.amount).label("min_price"),
                 )
-                .select_from(t_offers.join(t_prices, t_offers.c.id == t_prices.c.offer_id))
+                .select_from(
+                    t_offers.join(t_prices, t_offers.c.id == t_prices.c.offer_id)
+                )
                 .where(t_prices.c.price_type == "regular")
                 .group_by(t_offers.c.product_id)
                 .subquery()
             )
-            
+
             # Добавляем подзапрос к основному запросу
-            stmt = stmt.outerjoin(min_price_subquery, t_products.c.id == min_price_subquery.c.product_id)
-            
+            stmt = stmt.outerjoin(
+                min_price_subquery, t_products.c.id == min_price_subquery.c.product_id
+            )
+
             if sort == "price_asc":
                 order_clause = min_price_subquery.c.min_price.asc().nullslast()
             else:
@@ -261,11 +269,7 @@ def list_catalog_products(
             # По умолчанию сортируем по дате обновления
             order_clause = t_products.c.updated_at.desc().nullslast()
 
-        product_rows = (
-            s.execute(stmt.order_by(order_clause))
-            .mappings()
-            .all()
-        )
+        product_rows = s.execute(stmt.order_by(order_clause)).mappings().all()
 
         result = []
         for product_row in product_rows:
@@ -381,43 +385,52 @@ def get_product_detail(
 ) -> ProductDetail:
     """Получить детальную информацию о продукте"""
     md = MetaData()
-    
+
     with session_scope() as s:
         t_products = Table("products", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
         t_categories = Table("categories", md, autoload_with=s.bind)
-        
+
         # Получаем продукт с информацией о категории
-        stmt = select(
-            t_products,
-            t_categories.c.title.label("category_title"),
-            t_categories.c.path.label("category_path"),
-        ).select_from(
-            t_products.outerjoin(t_categories, t_products.c.category_id == t_categories.c.id)
-        ).where(t_products.c.id == product_id)
-        
+        stmt = (
+            select(
+                t_products,
+                t_categories.c.title.label("category_title"),
+                t_categories.c.path.label("category_path"),
+            )
+            .select_from(
+                t_products.outerjoin(
+                    t_categories, t_products.c.category_id == t_categories.c.id
+                )
+            )
+            .where(t_products.c.id == product_id)
+        )
+
         product_row = s.execute(stmt).mappings().first()
-        
+
         if not product_row:
             from fastapi import HTTPException
+
             raise HTTPException(status_code=404, detail="Product not found")
-        
+
         product_data = dict(product_row)
-        
+
         # Обрабатываем категорию
         category_title = product_data.get("category_title")
         category_path = product_data.get("category_path")
-        
+
         # Преобразуем путь категории в формат API
         primary_category_path = None
         if category_path:
             # Убираем префикс "clothing/" и заменяем на "apparel/"
             if category_path.startswith("clothing/"):
-                primary_category_path = category_path.replace("clothing/", "apparel/", 1)
+                primary_category_path = category_path.replace(
+                    "clothing/", "apparel/", 1
+                )
             else:
                 primary_category_path = category_path
-        
+
         # Обрабатываем изображения
         images = product_data.get("images", [])
         if isinstance(images, str):
@@ -427,10 +440,10 @@ def get_product_detail(
                 images = []
         elif not isinstance(images, list):
             images = []
-        
+
         # Определяем primary_image_url (первое изображение)
         primary_image_url = images[0] if images else None
-        
+
         # Обрабатываем атрибуты продукта
         attributes = product_data.get("attributes", {})
         if isinstance(attributes, str):
@@ -440,7 +453,7 @@ def get_product_detail(
                 attributes = {}
         elif not isinstance(attributes, dict):
             attributes = {}
-        
+
         # Преобразуем канонические атрибуты в простой формат
         processed_attributes = {}
         for key, value in attributes.items():
@@ -450,22 +463,24 @@ def get_product_detail(
             else:
                 # Простое значение - нормализуем в slug
                 processed_attributes[key] = normalize_slug(str(value))
-        
+
         # Получаем минимальную цену
         min_price_stmt = (
             select(func.min(t_prices.c.amount))
             .select_from(t_prices)
-            .where(t_prices.c.offer_id.in_(
-                select(t_offers.c.id).where(t_offers.c.product_id == product_id)
-            ))
+            .where(
+                t_prices.c.offer_id.in_(
+                    select(t_offers.c.id).where(t_offers.c.product_id == product_id)
+                )
+            )
             .where(t_prices.c.price_type == "regular")
         )
         min_price_amount = s.execute(min_price_stmt).scalar()
-        
+
         min_price = None
         if min_price_amount is not None:
             min_price = Money(amount=float(min_price_amount), currency="RUB")
-        
+
         # Получаем все офферы продукта
         offers_stmt = (
             select(t_offers, t_prices.c.amount.label("price_amount"))
@@ -475,13 +490,13 @@ def get_product_detail(
             .where(t_offers.c.product_id == product_id)
             .where(t_prices.c.price_type == "regular")
         )
-        
+
         offers_rows = s.execute(offers_stmt).mappings().all()
-        
+
         offers = []
         for offer_row in offers_rows:
             offer_data = dict(offer_row)
-            
+
             # Обрабатываем изображения оффера
             offer_images = offer_data.get("images", [])
             if isinstance(offer_images, str):
@@ -491,7 +506,7 @@ def get_product_detail(
                     offer_images = []
             elif not isinstance(offer_images, list):
                 offer_images = []
-            
+
             # Обрабатываем видео оффера
             offer_videos = offer_data.get("videos", [])
             if isinstance(offer_videos, str):
@@ -501,17 +516,19 @@ def get_product_detail(
                     offer_videos = []
             elif not isinstance(offer_videos, list):
                 offer_videos = []
-            
+
             # Обрабатываем атрибуты оффера
             offer_attributes = offer_data.get("attributes", {})
             if isinstance(offer_attributes, str):
                 try:
-                    offer_attributes = json.loads(offer_attributes) if offer_attributes else {}
+                    offer_attributes = (
+                        json.loads(offer_attributes) if offer_attributes else {}
+                    )
                 except (ValueError, TypeError):
                     offer_attributes = {}
             elif not isinstance(offer_attributes, dict):
                 offer_attributes = {}
-            
+
             # Преобразуем канонические атрибуты оффера
             processed_offer_attributes = {}
             for key, value in offer_attributes.items():
@@ -519,7 +536,7 @@ def get_product_detail(
                     processed_offer_attributes[key] = value["value_slug"]
                 else:
                     processed_offer_attributes[key] = normalize_slug(str(value))
-            
+
             # Создаем цену
             price_amount = offer_data.get("price_amount")
             price = None
@@ -529,15 +546,17 @@ def get_product_detail(
                     price_type="regular",
                     amount=float(price_amount),
                     currency="RUB",
-                    updated_at=offer_data.get("updated_at")
+                    updated_at=offer_data.get("updated_at"),
                 )
-            
+
             # Рендерим описание оффера
             description_md = offer_data.get("description_md")
             description_html = None
             if description_md:
-                description_html = markdown_renderer.render_offer_description(description_md)
-            
+                description_html = markdown_renderer.render_offer_description(
+                    description_md
+                )
+
             offers.append(
                 OfferPublic(
                     id=offer_data["id"],
@@ -552,23 +571,27 @@ def get_product_detail(
                     description_html=description_html,
                 )
             )
-        
+
         # Рендерим описание продукта
         description_md = product_data.get("description_md")
         description_html = None
         if description_md:
-            description_html = markdown_renderer.render_product_description(description_md)
-        
+            description_html = markdown_renderer.render_product_description(
+                description_md
+            )
+
         # Устанавливаем заголовки кеширования
         if response:
             etag_data = {
                 "id": product_data["id"],
-                "updated_at": product_data["updated_at"].isoformat() if product_data.get("updated_at") else None,
-                "offers_count": len(offers)
+                "updated_at": product_data["updated_at"].isoformat()
+                if product_data.get("updated_at")
+                else None,
+                "offers_count": len(offers),
             }
             etag = _generate_etag([etag_data])
             _set_cache_headers(response, etag)
-        
+
         return ProductDetail(
             id=product_data["id"],
             external_id=product_data.get("external_id"),
@@ -692,5 +715,3 @@ def list_catalog_offers(
             _set_cache_headers(response, etag)
 
         return result
-
-
