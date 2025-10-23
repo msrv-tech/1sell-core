@@ -45,6 +45,18 @@ jobs:
 
       # Contracts validation disabled per request
 
+      - name: Ensure media dir
+        run: mkdir -p /tmp/test_media
+
+      - name: Collect tests only (show import errors early)
+        env:
+          ENV: test
+          API_PREFIX: /api/v1
+          ROOT_PATH: ""
+          PYTHONPATH: .
+          STRICT_IMPORTS: "1"
+        run: pytest -q --collect-only -s
+
       - name: Run tests (DB)
         env:
           DB_HOST: localhost
