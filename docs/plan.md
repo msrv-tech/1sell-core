@@ -11,3 +11,13 @@ step:
   produces: []
   acceptance: []
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-091
+  title: Корзина: cookie-first с HttpOnly, guest_token и fallback cart_id
+  task_ref: PLAN-CORE-091
+  depends_on: []
+  produces: []
+  acceptance: []
+```

@@ -9,11 +9,13 @@ import secrets
 
 from fastapi import APIRouter, HTTPException, Header, Request, Depends
 from pydantic import BaseModel, EmailStr
+from sqlalchemy import MetaData, Table, select, update, delete
 
 from ..db import session_scope
 from ..repositories.users import UsersRepository
 from ..repositories.email_otps import EmailOtpsRepository
 from ..repositories.refresh_tokens import RefreshTokensRepository
+from ..repositories.access_tokens import AccessTokensRepository
 from .health import Counter, _registry  # reuse prometheus registry
 from ..repositories.email_outbox import EmailOutboxRepository
 from ..services.email_templates import render_signup_verification, render_password_reset
@@ -35,6 +37,89 @@ _token_issued_total = Counter(
 def _hash_password(pw: str) -> str:
     salt = os.getenv("AUTH_PW_SALT", "dev-salt")
     return hashlib.sha256((salt + ":" + pw).encode("utf-8")).hexdigest()
+
+
+def _merge_guest_cart_to_user(s: Session, user_id: int, guest_token: str) -> None:
+    """Мёрджит корзину гостя в корзину пользователя при логине"""
+    md = MetaData()
+    t_carts = Table("carts", md, autoload_with=s.bind)
+    t_cart_items = Table("cart_items", md, autoload_with=s.bind)
+    
+    # Находим корзину гостя
+    guest_cart = s.execute(
+        select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)
+    ).mappings().first()
+    
+    if not guest_cart:
+        return  # Нет корзины гостя для мёрджа
+    
+    # Находим или создаем корзину пользователя
+    user_cart = s.execute(
+        select(t_carts).where(t_carts.c.user_id == str(user_id)).limit(1)
+    ).mappings().first()
+    
+    if not user_cart:
+        # Создаем корзину пользователя
+        new_cart_id = f"cart-{secrets.token_urlsafe(16)}"
+        s.execute(t_carts.insert().values(
+            id=new_cart_id,
+            user_id=str(user_id),
+            guest_token=None,
+            version=1
+        ))
+        user_cart = s.execute(
+            select(t_carts).where(t_carts.c.id == new_cart_id)
+        ).mappings().first()
+    
+    # Получаем позиции корзины гостя
+    guest_items = s.execute(
+        select(t_cart_items).where(t_cart_items.c.cart_id == guest_cart["id"])
+    ).mappings().all()
+    
+    # Получаем позиции корзины пользователя
+    user_items = s.execute(
+        select(t_cart_items).where(t_cart_items.c.cart_id == user_cart["id"])
+    ).mappings().all()
+    
+    # Создаем словарь позиций пользователя для быстрого поиска
+    user_items_dict = {item["offer_id"]: item for item in user_items}
+    
+    # Мёрджим позиции
+    for guest_item in guest_items:
+        offer_id = guest_item["offer_id"]
+        guest_qty = guest_item["qty"]
+        
+        if offer_id in user_items_dict:
+            # Позиция уже есть в корзине пользователя - увеличиваем количество
+            user_item = user_items_dict[offer_id]
+            new_qty = user_item["qty"] + guest_qty
+            s.execute(
+                update(t_cart_items)
+                .where(t_cart_items.c.cart_id == user_cart["id"])
+                .where(t_cart_items.c.offer_id == offer_id)
+                .values(qty=new_qty)
+            )
+        else:
+            # Позиции нет в корзине пользователя - добавляем
+            s.execute(
+                t_cart_items.insert().values(
+                    cart_id=user_cart["id"],
+                    offer_id=offer_id,
+                    qty=guest_qty,
+                    price_snapshot=guest_item["price_snapshot"]
+                )
+            )
+    
+    # Удаляем корзину гостя и её позиции
+    s.execute(delete(t_cart_items).where(t_cart_items.c.cart_id == guest_cart["id"]))
+    s.execute(delete(t_carts).where(t_carts.c.id == guest_cart["id"]))
+    
+    # Обновляем версию корзины пользователя
+    s.execute(
+        update(t_carts)
+        .where(t_carts.c.id == user_cart["id"])
+        .values(version=t_carts.c.version + 1)
+    )
 
 
 class SignupRequest(BaseModel):
@@ -96,7 +181,10 @@ def signup(
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)  # TTL 10 минут
 
         if existing:
-            # Пользователь уже существует - отправляем новый OTP код
+            # Пользователь уже существует - обновляем пароль если передан и отправляем новый OTP код
+            if req.password:
+                password_hash = _hash_password(req.password)
+                users.update_password(int(existing["id"]), password_hash)
             email_otps.create(str(req.email), code, expires_at)
         else:
             # Создаем нового пользователя (OTP-only режим)
@@ -162,12 +250,13 @@ def confirm(req: ConfirmRequest):
 
 
 @router.post("/auth/login", response_model=TokenResponse)
-def login(req: LoginRequest):
+def login(req: LoginRequest, request: Request):
     """Вход в систему с поддержкой OTP и паролей"""
     with session_scope() as s:
         users = UsersRepository(s)
         email_otps = EmailOtpsRepository(s)
         refresh_tokens = RefreshTokensRepository(s)
+        access_tokens = AccessTokensRepository(s)
 
         # Проверяем способ аутентификации
         if not req.otp_code and not req.password:
@@ -211,6 +300,17 @@ def login(req: LoginRequest):
         refresh_tokens.create(
             int(user["id"]), refresh_token, family_id, refresh_expires_at
         )
+
+        # Сохраняем access токен
+        access_expires_at = datetime.now(timezone.utc) + timedelta(seconds=access_expires_in)
+        access_tokens.create(
+            int(user["id"]), access_token, access_expires_at
+        )
+
+        # Мёрджим корзину гостя в корзину пользователя, если есть guest_token
+        guest_token = request.cookies.get("guest_token")
+        if guest_token:
+            _merge_guest_cart_to_user(s, int(user["id"]), guest_token)
 
         s.commit()
         _token_issued_total.inc()
@@ -347,23 +447,27 @@ def password_reset_confirm(req: ResetConfirmRequest):
 
 def get_current_user(access_token: str = Header(alias="Authorization")) -> dict:
     """Middleware для получения текущего пользователя по access токену"""
-    # В реальной реализации здесь была бы проверка JWT токена
-    # Для простоты пока возвращаем заглушку
     if not access_token or not access_token.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="invalid_token")
 
     # Извлекаем токен
-    # token = access_token.replace("Bearer ", "")
+    token = access_token.replace("Bearer ", "")
 
-    # В реальной реализации здесь была бы проверка токена в БД или JWT
-    # Пока возвращаем заглушку для тестирования
-    return {
-        "id": 1,
-        "email": "test@example.com",
-        "is_confirmed": True,
-        "email_confirmed_at": datetime.now(timezone.utc),
-        "created_at": datetime.now(timezone.utc),
-    }
+    with session_scope() as s:
+        access_tokens = AccessTokensRepository(s)
+        users = UsersRepository(s)
+        
+        # Проверяем токен в базе данных
+        token_data = access_tokens.get_valid(token)
+        if not token_data:
+            raise HTTPException(status_code=401, detail="invalid_token")
+        
+        # Получаем данные пользователя
+        user = users.get_by_id(token_data["user_id"])
+        if not user:
+            raise HTTPException(status_code=401, detail="user_not_found")
+        
+        return user
 
 
 @router.get("/auth/me", response_model=UserProfile)

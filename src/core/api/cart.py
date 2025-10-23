@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from decimal import Decimal
 from fastapi import APIRouter, Header, HTTPException, Path, Response, Request
 from pydantic import BaseModel, Field, conint, constr
@@ -10,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 from src.core.db import session_scope
 from src.core.repositories.coupons import CouponsRepository
+from src.core.repositories.idempotency import IdempotencyRepository
 from src.core.services.coupons import (
     CouponService,
     CouponNotFoundError,
@@ -46,6 +48,19 @@ def _find_or_create_cart(
         ).mappings().first()
         if not cart_row and not create_if_not_found:
             raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
+        
+        # Если корзина найдена и это корзина гостя, обновляем guest_token
+        if cart_row and cart_row["guest_token"] and not x_user_id:
+            guest_token = cart_row["guest_token"]
+            # Устанавливаем cookie с правильным guest_token
+            secure_cookie = os.getenv("ENVIRONMENT", "development") == "production" or request.url.scheme == "https"
+            response.set_cookie(
+                key="guest_token",
+                value=guest_token,
+                httponly=True,
+                samesite="lax",
+                secure=secure_cookie,
+            )
     else:
         # Старая логика по user_id или guest_token
         if x_user_id:
@@ -53,14 +68,6 @@ def _find_or_create_cart(
                 select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)
             ).mappings().first()
         if not x_user_id:
-            if not guest_token:
-                guest_token = uuid4().hex
-                response.set_cookie(
-                    key="guest_token",
-                    value=guest_token,
-                    httponly=True,
-                    samesite="lax",
-                )
             cart_row = s.execute(
                 select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)
             ).mappings().first()
@@ -68,6 +75,19 @@ def _find_or_create_cart(
         # Создаём корзину при отсутствии (только если разрешено)
         if not cart_row and create_if_not_found:
             new_id = f"cart-{uuid4().hex}"
+            # Если это корзина гостя, создаем новый guest_token
+            if not x_user_id and not guest_token:
+                guest_token = uuid4().hex
+                # Устанавливаем cookie только при создании новой корзины
+                secure_cookie = os.getenv("ENVIRONMENT", "development") == "production" or request.url.scheme == "https"
+                response.set_cookie(
+                    key="guest_token",
+                    value=guest_token,
+                    httponly=True,
+                    samesite="lax",
+                    secure=secure_cookie,
+                )
+            
             insert_values = {
                 "id": new_id,
                 "user_id": x_user_id,
@@ -181,9 +201,33 @@ def add_item(
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
     x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
 ) -> Cart:
     md = MetaData()
     with session_scope() as s:
+        # Проверяем idempotency, если передан ключ
+        if x_idempotency_key:
+            idempotency = IdempotencyRepository(s)
+            request_data = {
+                "offer_id": body.offer_id,
+                "qty": body.qty,
+                "cart_id": cart_id,
+                "user_id": x_user_id,
+            }
+            
+            # Проверяем, есть ли уже такой запрос
+            existing = idempotency.get_valid(
+                x_idempotency_key, 
+                "POST /cart/items", 
+                x_user_id, 
+                request_data
+            )
+            
+            if existing:
+                # Возвращаем сохраненный ответ
+                response.status_code = existing["status_code"]
+                return Cart(**existing["response_data"])
+        
         t_carts = Table("carts", md, autoload_with=s.bind)
         t_items = Table("cart_items", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
@@ -256,7 +300,29 @@ def add_item(
             response.headers["ETag"] = f'W/"{int(new_version)}"'
         except Exception:
             pass
-        return Cart(id=cart_id, items=items, total=round(total, 2), discount=None, applied_coupon=None)
+        
+        cart_result = Cart(id=cart_id, items=items, total=round(total, 2), discount=None, applied_coupon=None)
+        
+        # Сохраняем результат в idempotency, если передан ключ
+        if x_idempotency_key:
+            idempotency = IdempotencyRepository(s)
+            request_data = {
+                "offer_id": body.offer_id,
+                "qty": body.qty,
+                "cart_id": cart_id,
+                "user_id": x_user_id,
+            }
+            
+            idempotency.create(
+                x_idempotency_key,
+                "POST /cart/items",
+                x_user_id,
+                request_data,
+                cart_result.model_dump(),
+                201  # status code
+            )
+        
+        return cart_result
 
 
 @router.patch(
