@@ -57,7 +57,9 @@ jobs:
           MEDIA_LOCAL_PATH: /tmp/test_media
           ENV: test
           API_PREFIX: /api/v1
+          ROOT_PATH: ""
           PYTHONPATH: .
+          STRICT_IMPORTS: "1"
         run: |
           alembic upgrade head
           python scripts/seed_clothing_store.py

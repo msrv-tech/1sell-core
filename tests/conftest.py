@@ -4,25 +4,9 @@ Pytest configuration and fixtures
 import os
 import sys
 import pytest
-from fastapi.routing import APIRoute
 
 # Global flag to ensure seed runs only once
 _seed_executed = False
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _dump_routes():
-    """
-    Fixture to dump all routes for debugging CI issues
-    """
-    from src.core.app import create_app
-    
-    app = create_app()
-    print("\n=== ROUTES IN CI ===")
-    for r in app.routes:
-        if isinstance(r, APIRoute):
-            print(f"{','.join(r.methods)} {r.path}")
-    print("=== END ROUTES ===\n")
 
 
 @pytest.fixture(autouse=True)

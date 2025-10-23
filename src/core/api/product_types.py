@@ -6,7 +6,7 @@ from sqlalchemy import MetaData, Table, select
 
 from ..db import session_scope
 from ..models.product_types import ProductType, AttributeDefinition
-from ..auth import get_current_user
+from ..api.auth import get_current_user
 
 
 router = APIRouter(tags=["admin", "catalog"])
