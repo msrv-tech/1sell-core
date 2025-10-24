@@ -16,14 +16,14 @@ def _error_response(
     status_code: int, code: str, message: str, details: Dict[str, Any] | None = None
 ) -> JSONResponse:
     payload: Dict[str, Any] = {
-        "detail": {
+        "error": {
             "code": code,
             "message": message,
             "trace_id": get_trace_id(),
         }
     }
     if details is not None:
-        payload["detail"]["details"] = details
+        payload["error"]["details"] = details
     return JSONResponse(status_code=status_code, content=payload)
 
 

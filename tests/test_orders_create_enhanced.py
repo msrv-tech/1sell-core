@@ -164,7 +164,7 @@ def test_create_order_validation_errors():
 
     assert response.status_code == 422
     data = response.json()
-    assert data["detail"]["code"] == "invalid_offers"
+    assert data["error"]["code"] == "invalid_offers"
 
     # Тест с недостаточным остатком
     with session_scope() as s:
@@ -229,7 +229,7 @@ def test_create_order_validation_errors():
 
     assert response.status_code == 422
     data = response.json()
-    assert data["detail"]["code"] == "insufficient_stock"
+    assert data["error"]["code"] == "insufficient_stock"
 
 
 def test_create_order_idempotency():
@@ -342,4 +342,4 @@ def test_create_order_conflict():
     )
 
     assert response.status_code == 409
-    assert "Order already exists" in response.json()["detail"]["message"]
+    assert "Order already exists" in response.json()["error"]["message"]

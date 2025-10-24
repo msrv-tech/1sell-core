@@ -215,7 +215,7 @@ def test_payment_emulator_errors():
 
     assert response.status_code == 404
     data = response.json()
-    assert data["detail"]["code"] == "order_not_found"
+    assert data["error"]["code"] == "order_not_found"
 
     # Тест с уже оплаченным заказом
     with session_scope() as s:
@@ -237,7 +237,7 @@ def test_payment_emulator_errors():
 
     assert response.status_code == 409
     data = response.json()
-    assert data["detail"]["code"] == "order_already_paid"
+    assert data["error"]["code"] == "order_already_paid"
 
 
 def test_payment_emulator_callback_errors():
@@ -250,7 +250,7 @@ def test_payment_emulator_callback_errors():
 
     assert response.status_code == 404
     data = response.json()
-    assert data["detail"]["code"] == "payment_not_found"
+    assert data["error"]["code"] == "payment_not_found"
 
     # Тест с невалидным статусом
     payment_id = test_payment_emulator_create()

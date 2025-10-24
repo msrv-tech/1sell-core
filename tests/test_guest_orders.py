@@ -64,7 +64,7 @@ def test_create_guest_order_access_link_not_found():
 
     assert response.status_code == 404
     data = response.json()
-    assert data["detail"]["code"] == "order_not_found"
+    assert data["error"]["code"] == "order_not_found"
 
 
 def test_create_guest_order_access_link_not_guest():
@@ -97,7 +97,7 @@ def test_create_guest_order_access_link_not_guest():
 
     assert response.status_code == 400
     data = response.json()
-    assert data["detail"]["code"] == "not_guest_order"
+    assert data["error"]["code"] == "not_guest_order"
 
 
 def test_create_guest_order_access_link_email_mismatch():
@@ -133,7 +133,7 @@ def test_create_guest_order_access_link_email_mismatch():
 
     assert response.status_code == 403
     data = response.json()
-    assert data["detail"]["code"] == "email_mismatch"
+    assert data["error"]["code"] == "email_mismatch"
 
 
 def test_get_guest_order_info():
@@ -211,7 +211,7 @@ def test_get_guest_order_info_invalid_token():
 
     assert response.status_code == 401
     data = response.json()
-    assert data["detail"]["code"] == "invalid_token"
+    assert data["error"]["code"] == "invalid_token"
 
 
 def test_get_guest_order_info_token_mismatch():
@@ -264,7 +264,7 @@ def test_get_guest_order_info_token_mismatch():
 
     assert response.status_code == 401
     data = response.json()
-    assert data["detail"]["code"] == "token_mismatch"
+    assert data["error"]["code"] == "token_mismatch"
 
 
 def test_verify_guest_order_access():
@@ -311,7 +311,7 @@ def test_verify_guest_order_access_invalid():
 
     assert response.status_code == 401
     data = response.json()
-    assert data["detail"]["code"] == "invalid_token"
+    assert data["error"]["code"] == "invalid_token"
 
 
 def test_guest_order_access_link_idempotency():

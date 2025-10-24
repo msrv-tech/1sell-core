@@ -62,7 +62,7 @@ def test_payment_status_not_found():
 
     assert response.status_code == 404
     data = response.json()
-    assert data["detail"]["code"] == "payment_not_found"
+    assert data["error"]["code"] == "payment_not_found"
 
 
 def test_order_payment_info():
@@ -133,7 +133,7 @@ def test_order_payment_info_not_found():
 
     assert response.status_code == 404
     data = response.json()
-    assert data["detail"]["code"] == "order_not_found"
+    assert data["error"]["code"] == "order_not_found"
 
 
 def test_list_payments():
