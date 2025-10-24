@@ -11,22 +11,26 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = '0040_increase_alembic_version_length'
-down_revision = '0039_guest_order_access'
+down_revision = '0040_guest_order_access'
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
     # Увеличиваем размер поля version_num в таблице alembic_version
-    op.alter_column('alembic_version', 'version_num',
-                   existing_type=sa.VARCHAR(length=32),
-                   type_=sa.VARCHAR(length=128),
-                   existing_nullable=False)
+    # Сначала проверяем текущий размер поля
+    connection = op.get_bind()
+    result = connection.execute("""
+        SELECT character_maximum_length 
+        FROM information_schema.columns 
+        WHERE table_name = 'alembic_version' AND column_name = 'version_num'
+    """).fetchone()
+    
+    if result and result[0] < 128:
+        # Если поле меньше 128 символов, увеличиваем его
+        op.execute("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)")
 
 
 def downgrade() -> None:
     # Возвращаем обратно к 32 символам
-    op.alter_column('alembic_version', 'version_num',
-                   existing_type=sa.VARCHAR(length=128),
-                   type_=sa.VARCHAR(length=32),
-                   existing_nullable=False)
+    op.execute("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(32)")

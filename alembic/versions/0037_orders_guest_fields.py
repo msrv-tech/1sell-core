@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision = "0037_orders_guest_fields"
-down_revision = "0036_add_idempotency_table"
+down_revision = '0037_add_idempotency_table'
 branch_labels = None
 depends_on = None
 

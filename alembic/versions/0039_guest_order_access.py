@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision = "0039_guest_order_access"
-down_revision = "0038_payments_additional_fields"
+down_revision = '0039_payments_additional_fields'
 branch_labels = None
 depends_on = None
 

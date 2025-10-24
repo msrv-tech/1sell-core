@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = '0035_add_access_tokens_table'
-down_revision = '0034_add_description_md_to_products_and_offers'
+down_revision = '0035_fix_alembic_version_length'
 branch_labels = None
 depends_on = None
 
