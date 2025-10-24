@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision = '0034'
+revision = '0034_add_description_md_to_products_and_offers'
 down_revision = '0033_add_attributes_to_products'
 branch_labels = None
 depends_on = None
