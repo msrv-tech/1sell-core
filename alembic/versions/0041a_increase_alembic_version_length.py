@@ -17,22 +17,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Увеличиваем размер поля version_num в таблице alembic_version
-    # Сначала проверяем текущий размер поля
-    connection = op.get_bind()
-    result = connection.execute("""
-        SELECT character_maximum_length 
-        FROM information_schema.columns 
-        WHERE table_name = 'alembic_version' AND column_name = 'version_num'
-    """).fetchone()
-
-    if result and result[0] < 128:
-        # Если поле меньше 128 символов, увеличиваем его
-        op.execute(
-            "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)"
-        )
+    # Пустая миграция - просто пропускаем
+    pass
 
 
 def downgrade() -> None:
-    # Возвращаем обратно к 32 символам
-    op.execute("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(32)")
+    # Не делаем downgrade
+    pass
