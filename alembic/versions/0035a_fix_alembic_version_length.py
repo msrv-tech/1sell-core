@@ -6,12 +6,9 @@ Create Date: 2025-10-24 10:30:00.000000
 
 """
 
-from alembic import op
-
-
 # revision identifiers, used by Alembic.
 revision = "0035a"
-down_revision = '0034a'
+down_revision = "0034a"
 branch_labels = None
 depends_on = None
 
