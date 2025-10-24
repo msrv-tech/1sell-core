@@ -10,8 +10,8 @@ from alembic import op
 
 
 # revision identifiers, used by Alembic.
-revision = "0035_fix_alembic_version_length"
-down_revision = "0034_add_description_md_to_products_and_offers"
+revision = "0035a"
+down_revision = '0034a'
 branch_labels = None
 depends_on = None
 

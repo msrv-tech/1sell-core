@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0040_guest_order_access"
-down_revision = '0039_payments_additional_fields'
+revision = "0040a"
+down_revision = '0039a'
 branch_labels = None
 depends_on = None
 

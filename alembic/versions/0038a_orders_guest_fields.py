@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0038_orders_guest_fields"
-down_revision = '0037_add_idempotency_table'
+revision = "0038a"
+down_revision = '0037a'
 branch_labels = None
 depends_on = None
 
