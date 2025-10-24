@@ -1,1 +1,9 @@
-{"completed":[], "in_progress":[], "skipped":[]}
+{
+  "completed": [
+    "PLAN-CORE-092",
+    "PLAN-CORE-093", 
+    "PLAN-CORE-094"
+  ],
+  "in_progress": [],
+  "skipped": []
+}

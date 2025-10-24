@@ -13,13 +13,37 @@ def render_signup_verification(locale: str, code: str) -> Dict[str, str]:
     return {"subject": subject, "body": body}
 
 
-def render_password_reset(locale: str, code: str) -> Dict[str, str]:
+def render_guest_order_link(locale: str, order_id: str, magic_link: str) -> Dict[str, str]:
     if locale.lower().startswith("ru"):
-        subject = "Сброс пароля"
-        body = f"Ваш код для сброса пароля: {code}"
+        subject = f"Ссылка для отслеживания заказа #{order_id}"
+        body = f"""
+Здравствуйте!
+
+Ваш заказ #{order_id} успешно создан.
+
+Для отслеживания статуса заказа и получения информации о доставке используйте эту ссылку:
+{magic_link}
+
+Ссылка действительна в течение 30 дней.
+
+С уважением,
+Команда магазина
+        """.strip()
     else:
-        subject = "Password reset"
-        body = f"Your password reset code: {code}"
+        subject = f"Order tracking link for #{order_id}"
+        body = f"""
+Hello!
+
+Your order #{order_id} has been successfully created.
+
+To track your order status and get delivery information, use this link:
+{magic_link}
+
+The link is valid for 30 days.
+
+Best regards,
+Store Team
+        """.strip()
     return {"subject": subject, "body": body}
 
 

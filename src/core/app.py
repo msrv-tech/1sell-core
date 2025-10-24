@@ -119,6 +119,8 @@ def create_app() -> FastAPI:
         app.include_router(payments_router)
         from .api.payments_public import router as payments_public_router  # type: ignore
         app.include_router(payments_public_router, prefix="/api/v1")
+        from .api.guest_orders import router as guest_orders_router  # type: ignore
+        app.include_router(guest_orders_router, prefix="/api/v1")
         from .api.dev_tools import router as dev_router  # type: ignore
         app.include_router(dev_router)
     except Exception as e:
