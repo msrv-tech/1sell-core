@@ -16,6 +16,8 @@ class PaymentStatusResponse(BaseModel):
     order_id: str
     status: str
     amount: float | None
+    payment_method: str | None
+    description: str | None
     created_at: str
     updated_at: str
     failure_reason: str | None
@@ -61,6 +63,8 @@ def get_payment_status(payment_id: str) -> PaymentStatusResponse:
             order_id=row["order_id"],
             status=row["status"],
             amount=float(row["amount"]) if row["amount"] else None,
+            payment_method=row.get("payment_method"),
+            description=row.get("description"),
             created_at=row["created_at"].isoformat(),
             updated_at=row["updated_at"].isoformat()
             if row.get("updated_at")

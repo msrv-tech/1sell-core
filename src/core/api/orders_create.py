@@ -22,7 +22,7 @@ class OrderIn(BaseModel):
     status: str = Field(default="new", min_length=1, max_length=32)
     channel: str | None = Field(None, max_length=32)
     total: float | None = Field(None, ge=0)
-    items: List[OrderItemIn] = Field(min_items=1, max_items=100)
+    items: List[OrderItemIn] = Field(min_length=1, max_length=100)
     # Дополнительные поля для гостевых заказов
     guest_email: str | None = Field(None, max_length=255)
     guest_phone: str | None = Field(None, max_length=20)

@@ -37,7 +37,7 @@ class GuestOrderInfo(BaseModel):
     order_id: str
     status: str
     total: float | None
-    created_at: str
+    created_at: str | None
     items: list[dict]
     payment_status: str | None
     payment_url: str | None
@@ -305,7 +305,9 @@ def get_guest_order_info(
             order_id=order_id,
             status=order_row["status"],
             total=float(order_row["total"]) if order_row["total"] else None,
-            created_at=order_row["created_at"].isoformat(),
+            created_at=order_row["created_at"].isoformat()
+            if order_row["created_at"]
+            else None,
             items=items,
             payment_status=payment_status,
             payment_url=payment_url,

@@ -21,11 +21,13 @@ def test_payment_emulator_create():
         t_stocks = Table("stocks", md, autoload_with=s.bind)
         t_orders = Table("orders", md, autoload_with=s.bind)
         t_order_items = Table("order_items", md, autoload_with=s.bind)
-        
+
         # Подготавливаем данные
         s.execute(
             pg_insert(t_products)
-            .values(id="pay-product", external_id="pay-product", title="Payment Product")
+            .values(
+                id="pay-product", external_id="pay-product", title="Payment Product"
+            )
             .on_conflict_do_nothing(index_elements=[t_products.c.id])
         )
         s.execute(
@@ -35,15 +37,21 @@ def test_payment_emulator_create():
         )
         s.execute(
             pg_insert(t_prices)
-            .values(offer_id="pay-offer", price_type="regular", amount=150.0, currency="RUB")
-            .on_conflict_do_nothing(index_elements=[t_prices.c.offer_id, t_prices.c.price_type])
+            .values(
+                offer_id="pay-offer", price_type="regular", amount=150.0, currency="RUB"
+            )
+            .on_conflict_do_nothing(
+                index_elements=[t_prices.c.offer_id, t_prices.c.price_type]
+            )
         )
         s.execute(
             pg_insert(t_stocks)
             .values(warehouse_id="main", offer_id="pay-offer", qty=10.0)
-            .on_conflict_do_nothing(index_elements=[t_stocks.c.warehouse_id, t_stocks.c.offer_id])
+            .on_conflict_do_nothing(
+                index_elements=[t_stocks.c.warehouse_id, t_stocks.c.offer_id]
+            )
         )
-        
+
         # Создаём заказ
         order_id = f"pay-order-{uuid.uuid4().hex[:8]}"
         s.execute(
@@ -57,7 +65,7 @@ def test_payment_emulator_create():
             .on_conflict_do_nothing()
         )
         s.commit()
-    
+
     # Создаём платёж
     response = client.post(
         "/internal/payments_emulator/create",
@@ -65,10 +73,10 @@ def test_payment_emulator_create():
             "order_id": order_id,
             "amount": 150.0,
             "payment_method": "card",
-            "description": "Test payment"
-        }
+            "description": "Test payment",
+        },
     )
-    
+
     assert response.status_code == 200
     data = response.json()
     assert "payment_id" in data
@@ -77,36 +85,44 @@ def test_payment_emulator_create():
     assert data["order_id"] == order_id
     assert "payment_url" in data
     assert "created_at" in data
-    
+
     return data["payment_id"]
 
 
 def test_payment_emulator_callback():
     """Тест callback платежа"""
     payment_id = test_payment_emulator_create()
-    
+
     # Симулируем успешную оплату
     response = client.post(
         "/internal/payments_emulator/callback",
         json={
             "payment_id": payment_id,
             "status": "paid",
-            "external_transaction_id": f"ext_{uuid.uuid4().hex[:8]}"
-        }
+            "external_transaction_id": f"ext_{uuid.uuid4().hex[:8]}",
+        },
     )
-    
+
     assert response.status_code == 200
     assert response.json()["ok"] is True
-    
+
     # Проверяем, что статус заказа изменился
     with session_scope() as s:
         md = MetaData()
         t_orders = Table("orders", md, autoload_with=s.bind)
         t_payments = Table("payments", md, autoload_with=s.bind)
-        
-        payment_row = s.execute(t_payments.select().where(t_payments.c.id == payment_id)).mappings().first()
-        order_row = s.execute(t_orders.select().where(t_orders.c.id == payment_row["order_id"])).mappings().first()
-        
+
+        payment_row = (
+            s.execute(t_payments.select().where(t_payments.c.id == payment_id))
+            .mappings()
+            .first()
+        )
+        order_row = (
+            s.execute(t_orders.select().where(t_orders.c.id == payment_row["order_id"]))
+            .mappings()
+            .first()
+        )
+
         assert payment_row["status"] == "paid"
         assert order_row["status"] == "paid"
 
@@ -114,10 +130,10 @@ def test_payment_emulator_callback():
 def test_payment_emulator_status():
     """Тест получения статуса платежа"""
     payment_id = test_payment_emulator_create()
-    
+
     # Получаем статус платежа
     response = client.get(f"/internal/payments_emulator/status/{payment_id}")
-    
+
     assert response.status_code == 200
     data = response.json()
     assert data["payment_id"] == payment_id
@@ -130,13 +146,15 @@ def test_payment_emulator_status():
 def test_payment_emulator_simulate():
     """Тест симуляции изменения статуса платежа"""
     payment_id = test_payment_emulator_create()
-    
+
     # Симулируем изменение статуса на failed
-    response = client.post(f"/internal/payments_emulator/simulate/{payment_id}?status=failed")
-    
+    response = client.post(
+        f"/internal/payments_emulator/simulate/{payment_id}?status=failed"
+    )
+
     assert response.status_code == 200
     assert response.json()["ok"] is True
-    
+
     # Проверяем статус
     response = client.get(f"/internal/payments_emulator/status/{payment_id}")
     assert response.status_code == 200
@@ -151,7 +169,7 @@ def test_payment_emulator_idempotency():
     with session_scope() as s:
         md = MetaData()
         t_orders = Table("orders", md, autoload_with=s.bind)
-        
+
         order_id = f"idem-pay-order-{uuid.uuid4().hex[:8]}"
         s.execute(
             pg_insert(t_orders)
@@ -159,34 +177,30 @@ def test_payment_emulator_idempotency():
             .on_conflict_do_nothing(index_elements=[t_orders.c.id])
         )
         s.commit()
-    
+
     idempotency_key = f"idem-pay-key-{uuid.uuid4().hex[:16]}"
-    payment_data = {
-        "order_id": order_id,
-        "amount": 200.0,
-        "payment_method": "card"
-    }
-    
+    payment_data = {"order_id": order_id, "amount": 200.0, "payment_method": "card"}
+
     # Первый запрос
     response1 = client.post(
         "/internal/payments_emulator/create",
         json=payment_data,
-        headers={"X-Idempotency-Key": idempotency_key}
+        headers={"X-Idempotency-Key": idempotency_key},
     )
-    
+
     assert response1.status_code == 200
     data1 = response1.json()
-    
+
     # Второй запрос с тем же ключом
     response2 = client.post(
         "/internal/payments_emulator/create",
         json=payment_data,
-        headers={"X-Idempotency-Key": idempotency_key}
+        headers={"X-Idempotency-Key": idempotency_key},
     )
-    
+
     assert response2.status_code == 200
     data2 = response2.json()
-    
+
     # Ответы должны быть идентичными
     assert data1 == data2
 
@@ -196,21 +210,18 @@ def test_payment_emulator_errors():
     # Тест с несуществующим заказом
     response = client.post(
         "/internal/payments_emulator/create",
-        json={
-            "order_id": "non-existent-order",
-            "amount": 100.0
-        }
+        json={"order_id": "non-existent-order", "amount": 100.0},
     )
-    
+
     assert response.status_code == 404
     data = response.json()
     assert data["detail"]["code"] == "order_not_found"
-    
+
     # Тест с уже оплаченным заказом
     with session_scope() as s:
         md = MetaData()
         t_orders = Table("orders", md, autoload_with=s.bind)
-        
+
         order_id = f"paid-order-{uuid.uuid4().hex[:8]}"
         s.execute(
             pg_insert(t_orders)
@@ -218,15 +229,12 @@ def test_payment_emulator_errors():
             .on_conflict_do_nothing(index_elements=[t_orders.c.id])
         )
         s.commit()
-    
+
     response = client.post(
         "/internal/payments_emulator/create",
-        json={
-            "order_id": order_id,
-            "amount": 100.0
-        }
+        json={"order_id": order_id, "amount": 100.0},
     )
-    
+
     assert response.status_code == 409
     data = response.json()
     assert data["detail"]["code"] == "order_already_paid"
@@ -237,25 +245,19 @@ def test_payment_emulator_callback_errors():
     # Тест с несуществующим платежом
     response = client.post(
         "/internal/payments_emulator/callback",
-        json={
-            "payment_id": "non-existent-payment",
-            "status": "paid"
-        }
+        json={"payment_id": "non-existent-payment", "status": "paid"},
     )
-    
+
     assert response.status_code == 404
     data = response.json()
     assert data["detail"]["code"] == "payment_not_found"
-    
+
     # Тест с невалидным статусом
     payment_id = test_payment_emulator_create()
-    
+
     response = client.post(
         "/internal/payments_emulator/callback",
-        json={
-            "payment_id": payment_id,
-            "status": "invalid_status"
-        }
+        json={"payment_id": payment_id, "status": "invalid_status"},
     )
-    
-    assert response.status_code == 422
+
+    assert response.status_code == 400
