@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import MetaData, Table
 
 from ..db import session_scope
 
@@ -45,23 +45,31 @@ def get_payment_status(payment_id: str) -> PaymentStatusResponse:
     with session_scope() as s:
         md = MetaData()
         t_payments = Table("payments", md, autoload_with=s.bind)
-        row = s.execute(t_payments.select().where(t_payments.c.id == payment_id)).mappings().first()
+        row = (
+            s.execute(t_payments.select().where(t_payments.c.id == payment_id))
+            .mappings()
+            .first()
+        )
         if not row:
             raise HTTPException(
-                status_code=404, 
-                detail={"code": "payment_not_found", "message": "Payment not found"}
+                status_code=404,
+                detail={"code": "payment_not_found", "message": "Payment not found"},
             )
-        
+
         return PaymentStatusResponse(
             payment_id=row["id"],
             order_id=row["order_id"],
             status=row["status"],
             amount=float(row["amount"]) if row["amount"] else None,
             created_at=row["created_at"].isoformat(),
-            updated_at=row["updated_at"].isoformat() if row.get("updated_at") else row["created_at"].isoformat(),
+            updated_at=row["updated_at"].isoformat()
+            if row.get("updated_at")
+            else row["created_at"].isoformat(),
             failure_reason=row.get("failure_reason"),
             external_transaction_id=row.get("external_transaction_id"),
-            payment_url=f"/payments/{payment_id}/pay" if row["status"] == "pending" else None,
+            payment_url=f"/payments/{payment_id}/pay"
+            if row["status"] == "pending"
+            else None,
         )
 
 
@@ -80,15 +88,19 @@ def get_order_payment_info(order_id: str) -> OrderPaymentInfo:
         md = MetaData()
         t_orders = Table("orders", md, autoload_with=s.bind)
         t_payments = Table("payments", md, autoload_with=s.bind)
-        
+
         # Проверяем существование заказа
-        order_row = s.execute(t_orders.select().where(t_orders.c.id == order_id)).mappings().first()
+        order_row = (
+            s.execute(t_orders.select().where(t_orders.c.id == order_id))
+            .mappings()
+            .first()
+        )
         if not order_row:
             raise HTTPException(
-                status_code=404, 
-                detail={"code": "order_not_found", "message": "Order not found"}
+                status_code=404,
+                detail={"code": "order_not_found", "message": "Order not found"},
             )
-        
+
         # Ищем последний платёж для заказа
         payment_row = (
             s.execute(
@@ -100,14 +112,18 @@ def get_order_payment_info(order_id: str) -> OrderPaymentInfo:
             .mappings()
             .first()
         )
-        
+
         if payment_row:
             return OrderPaymentInfo(
                 order_id=order_id,
                 payment_id=payment_row["id"],
                 payment_status=payment_row["status"],
-                payment_amount=float(payment_row["amount"]) if payment_row["amount"] else None,
-                payment_url=f"/payments/{payment_row['id']}/pay" if payment_row["status"] == "pending" else None,
+                payment_amount=float(payment_row["amount"])
+                if payment_row["amount"]
+                else None,
+                payment_url=f"/payments/{payment_row['id']}/pay"
+                if payment_row["status"] == "pending"
+                else None,
             )
         else:
             return OrderPaymentInfo(
@@ -131,42 +147,48 @@ def get_order_payment_info(order_id: str) -> OrderPaymentInfo:
 def list_payments(
     order_id: Optional[str] = Query(default=None, description="Filter by order ID"),
     status: Optional[str] = Query(default=None, description="Filter by payment status"),
-    limit: int = Query(default=50, ge=1, le=100, description="Number of payments to return"),
+    limit: int = Query(
+        default=50, ge=1, le=100, description="Number of payments to return"
+    ),
     offset: int = Query(default=0, ge=0, description="Number of payments to skip"),
 ):
     with session_scope() as s:
         md = MetaData()
         t_payments = Table("payments", md, autoload_with=s.bind)
-        
+
         query = t_payments.select()
-        
+
         if order_id:
             query = query.where(t_payments.c.order_id == order_id)
         if status:
             query = query.where(t_payments.c.status == status)
-        
-        query = query.order_by(t_payments.c.created_at.desc()).offset(offset).limit(limit)
-        
+
+        query = (
+            query.order_by(t_payments.c.created_at.desc()).offset(offset).limit(limit)
+        )
+
         rows = s.execute(query).mappings().all()
-        
+
         payments = []
         for row in rows:
-            payments.append({
-                "payment_id": row["id"],
-                "order_id": row["order_id"],
-                "status": row["status"],
-                "amount": float(row["amount"]) if row["amount"] else None,
-                "created_at": row["created_at"].isoformat(),
-                "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else row["created_at"].isoformat(),
-                "failure_reason": row.get("failure_reason"),
-                "external_transaction_id": row.get("external_transaction_id"),
-            })
-        
+            payments.append(
+                {
+                    "payment_id": row["id"],
+                    "order_id": row["order_id"],
+                    "status": row["status"],
+                    "amount": float(row["amount"]) if row["amount"] else None,
+                    "created_at": row["created_at"].isoformat(),
+                    "updated_at": row["updated_at"].isoformat()
+                    if row.get("updated_at")
+                    else row["created_at"].isoformat(),
+                    "failure_reason": row.get("failure_reason"),
+                    "external_transaction_id": row.get("external_transaction_id"),
+                }
+            )
+
         return {
             "payments": payments,
             "total": len(payments),
             "limit": limit,
             "offset": offset,
         }
-
-

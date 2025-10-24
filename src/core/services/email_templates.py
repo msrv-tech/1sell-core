@@ -23,7 +23,9 @@ def render_password_reset(locale: str, code: str) -> Dict[str, str]:
     return {"subject": subject, "body": body}
 
 
-def render_guest_order_link(locale: str, order_id: str, magic_link: str) -> Dict[str, str]:
+def render_guest_order_link(
+    locale: str, order_id: str, magic_link: str
+) -> Dict[str, str]:
     if locale.lower().startswith("ru"):
         subject = f"Ссылка для отслеживания заказа #{order_id}"
         body = f"""
@@ -55,5 +57,3 @@ Best regards,
 Store Team
         """.strip()
     return {"subject": subject, "body": body}
-
-

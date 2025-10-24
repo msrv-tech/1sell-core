@@ -5,8 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Header, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import MetaData, Table, insert, select, func
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import MetaData, Table, insert, select
 
 from ..db import session_scope
 from ..repositories.idempotency import IdempotencyRepository
@@ -50,47 +49,55 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
     t_offers = Table("offers", md, autoload_with=session.bind)
     t_prices = Table("prices", md, autoload_with=session.bind)
     t_stocks = Table("stocks", md, autoload_with=session.bind)
-    
+
     offer_ids = [item.offer_id for item in items]
-    
+
     # Проверяем существование офферов
     offers_query = select(t_offers).where(t_offers.c.id.in_(offer_ids))
-    existing_offers = {row.id: row for row in session.execute(offers_query).mappings().all()}
-    
-    missing_offers = [offer_id for offer_id in offer_ids if offer_id not in existing_offers]
+    existing_offers = {
+        row.id: row for row in session.execute(offers_query).mappings().all()
+    }
+
+    missing_offers = [
+        offer_id for offer_id in offer_ids if offer_id not in existing_offers
+    ]
     if missing_offers:
         raise HTTPException(
-            status_code=422, 
+            status_code=422,
             detail={
-                "code": "invalid_offers", 
-                "message": f"Offers not found: {', '.join(missing_offers)}"
-            }
+                "code": "invalid_offers",
+                "message": f"Offers not found: {', '.join(missing_offers)}",
+            },
         )
-    
+
     # Получаем актуальные цены
     prices_query = (
         select(t_prices)
         .where(t_prices.c.offer_id.in_(offer_ids))
         .where(t_prices.c.price_type == "regular")
     )
-    prices = {row.offer_id: row for row in session.execute(prices_query).mappings().all()}
-    
+    prices = {
+        row.offer_id: row for row in session.execute(prices_query).mappings().all()
+    }
+
     # Получаем остатки
     stocks_query = (
         select(t_stocks)
         .where(t_stocks.c.offer_id.in_(offer_ids))
         .where(t_stocks.c.warehouse_id == "main")  # Основной склад
     )
-    stocks = {row.offer_id: row for row in session.execute(stocks_query).mappings().all()}
-    
+    stocks = {
+        row.offer_id: row for row in session.execute(stocks_query).mappings().all()
+    }
+
     validated_items = []
     total_amount = 0.0
-    
+
     for item in items:
         offer_id = item.offer_id
         price_data = prices.get(offer_id)
         stock_data = stocks.get(offer_id)
-        
+
         # Используем переданную цену или актуальную из БД
         item_price = item.price
         if item_price is None:
@@ -100,11 +107,11 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
                 raise HTTPException(
                     status_code=422,
                     detail={
-                        "code": "no_price", 
-                        "message": f"No price found for offer {offer_id}"
-                    }
+                        "code": "no_price",
+                        "message": f"No price found for offer {offer_id}",
+                    },
                 )
-        
+
         # Проверяем остатки
         available_qty = float(stock_data.qty) if stock_data else 0.0
         if item.qty > available_qty:
@@ -112,24 +119,23 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
                 status_code=422,
                 detail={
                     "code": "insufficient_stock",
-                    "message": f"Insufficient stock for offer {offer_id}: requested {item.qty}, available {available_qty}"
-                }
+                    "message": f"Insufficient stock for offer {offer_id}: requested {item.qty}, available {available_qty}",
+                },
             )
-        
+
         item_total = item_price * item.qty
         total_amount += item_total
-        
-        validated_items.append({
-            "offer_id": offer_id,
-            "qty": item.qty,
-            "price": item_price,
-            "total": item_total
-        })
-    
-    return {
-        "items": validated_items,
-        "total": total_amount
-    }
+
+        validated_items.append(
+            {
+                "offer_id": offer_id,
+                "qty": item.qty,
+                "price": item_price,
+                "total": item_total,
+            }
+        )
+
+    return {"items": validated_items, "total": total_amount}
 
 
 @router.post(
@@ -145,7 +151,9 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
     responses={
         201: {
             "description": "Created",
-            "content": {"application/json": {"examples": {"ok": {"value": {"id": "o1"}}}}},
+            "content": {
+                "application/json": {"examples": {"ok": {"value": {"id": "o1"}}}}
+            },
         },
         409: {"description": "Conflict"},
         422: {"description": "Validation error"},
@@ -160,7 +168,7 @@ def create_order(
 ) -> OrderOut:
     # Генерируем ID заказа, если не передан
     order_id = payload.id or f"order-{uuid.uuid4().hex[:12]}"
-    
+
     md = MetaData()
     with session_scope() as s:
         # Проверяем idempotency, если передан ключ
@@ -173,19 +181,16 @@ def create_order(
                 "guest_email": payload.guest_email,
                 "guest_phone": payload.guest_phone,
             }
-            
+
             # Проверяем, есть ли уже такой запрос
             existing = idempotency.get_valid(
-                x_idempotency_key, 
-                "POST /orders", 
-                x_user_id, 
-                request_data
+                x_idempotency_key, "POST /orders", x_user_id, request_data
             )
-            
+
             if existing:
                 # Возвращаем сохранённый ответ
                 return OrderOut.model_validate(existing["response_data"])
-        
+
         t_orders = Table("orders", md, autoload_with=s.bind)
         t_items = Table("order_items", md, autoload_with=s.bind)
 
@@ -196,17 +201,20 @@ def create_order(
 
         # Валидация офферов, цен и остатков
         validation_result = _validate_offers_and_prices(s, payload.items)
-        
+
         # Используем валидированную сумму, если total не передан
-        final_total = payload.total if payload.total is not None else validation_result["total"]
-        
+        final_total = (
+            payload.total if payload.total is not None else validation_result["total"]
+        )
+
         # Определяем user_id для заказа
         order_user_id = x_user_id if x_user_id else None
-        
+
         # Получаем текущее время для created_at
         from datetime import datetime, timezone
+
         current_time = datetime.now(timezone.utc)
-        
+
         # Создаём заказ
         s.execute(
             insert(t_orders).values(
@@ -221,7 +229,7 @@ def create_order(
                 updated_at=current_time,
             )
         )
-        
+
         # Создаём позиции заказа
         for item_data in validation_result["items"]:
             s.execute(
@@ -232,7 +240,7 @@ def create_order(
                     price=item_data["price"],
                 )
             )
-        
+
         # Сохраняем результат для idempotency
         order_result = OrderOut(
             id=order_id,
@@ -243,9 +251,9 @@ def create_order(
             guest_email=payload.guest_email,
             guest_phone=payload.guest_phone,
             created_at=current_time.isoformat(),
-            items=validation_result["items"]
+            items=validation_result["items"],
         )
-        
+
         if x_idempotency_key:
             idempotency.create(
                 x_idempotency_key,
@@ -253,9 +261,7 @@ def create_order(
                 x_user_id,
                 request_data,
                 order_result.model_dump(),
-                201
+                201,
             )
 
     return order_result
-
-
