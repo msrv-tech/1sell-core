@@ -1,6 +1,6 @@
 """exports table for background order exports
 
-Revision ID: 0011_exports_table
+Revision ID: 0012_exports_table
 Revises: 0010_tenants_and_keys_tenant
 Create Date: 2025-10-10
 """
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0011_exports_table"
+revision = "0012_exports_table"
 down_revision = "0011_idempotency_ttl"
 branch_labels = None
 depends_on = None

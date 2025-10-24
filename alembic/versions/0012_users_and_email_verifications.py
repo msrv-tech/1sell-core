@@ -1,7 +1,7 @@
 """users and email_verifications tables
 
 Revision ID: 0012_users_and_email_verifications
-Revises: 0011_exports_table
+Revises: 0012_exports_table
 Create Date: 2025-10-10
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision = "0012_users_email"
-down_revision = "0011_exports_table"
+down_revision = "0012_exports_table"
 branch_labels = None
 depends_on = None
 
