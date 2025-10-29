@@ -20,7 +20,7 @@ class TestAuthSignup:
         data = response.json()
         assert data["status"] == "ok"
         assert "code" in data
-        assert len(data["code"]) == 6  # 6-значный код
+        assert len(data["code"]) == 4  # 4-значный код
 
     def test_signup_with_password(self, monkeypatch):
         """Тест регистрации с паролем"""

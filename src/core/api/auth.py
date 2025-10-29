@@ -188,8 +188,8 @@ def signup(
         email_otps = EmailOtpsRepository(s)
         existing = users.get_by_email(str(req.email))
 
-        # Генерируем 6-значный OTP код
-        code = f"{secrets.randbelow(1000000):06d}"
+        # Генерируем 4-значный OTP код
+        code = f"{secrets.randbelow(10000):04d}"
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)  # TTL 10 минут
 
         if existing:
@@ -305,7 +305,7 @@ def login(req: LoginRequest, request: Request):
         family_id = secrets.token_urlsafe(16)
 
         # Сроки жизни токенов
-        access_expires_in = 15 * 60  # 15 минут
+        access_expires_in = 30 * 60  # 30 минут
         refresh_expires_at = datetime.now(timezone.utc) + timedelta(days=30)  # 30 дней
 
         # Сохраняем refresh токен
@@ -366,7 +366,7 @@ def refresh(req: RefreshRequest):
         return TokenResponse(
             access_token=new_access_token,
             refresh_token=new_refresh_token,
-            expires_in=15 * 60,  # 15 минут
+            expires_in=30 * 60,  # 30 минут
         )
 
 

@@ -68,7 +68,7 @@ class EmailOtpsRepository:
         """Проверяет OTP код против сохраненного хэша"""
         # В реальной реализации здесь была бы проверка хэша
         # Для простоты пока возвращаем True если код не пустой
-        return bool(code and len(code) == 6)
+        return bool(code and len(code) == 4)
 
     def decrement_attempts(self, email: str) -> bool:
         """Уменьшает количество попыток для email"""
