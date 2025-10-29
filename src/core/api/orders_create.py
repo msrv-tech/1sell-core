@@ -164,7 +164,7 @@ def create_order(
     request: Request,
     response: Response,
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
-    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ) -> OrderOut:
     # Генерируем ID заказа, если не передан
     order_id = payload.id or f"order-{uuid.uuid4().hex[:12]}"

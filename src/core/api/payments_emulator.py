@@ -58,7 +58,7 @@ class PaymentStatusResponse(BaseModel):
 @router.post("/create", response_model=PaymentResponse)
 def create_payment(
     req: CreatePaymentRequest,
-    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     """Создаёт новый платёж для заказа с поддержкой Idempotency-Key"""
     payment_id = f"pm_{uuid.uuid4().hex[:10]}"

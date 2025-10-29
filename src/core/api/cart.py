@@ -201,7 +201,7 @@ def add_item(
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     x_request_id: Optional[str] = Header(default=None, alias="X-Request-Id"),
     x_trace_id: Optional[str] = Header(default=None, alias="X-Trace-Id"),
-    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ) -> Cart:
     md = MetaData()
     with session_scope() as s:
