@@ -16,6 +16,12 @@ class AuthConfig(BaseModel):
     refresh_ttl_seconds: int  # TTL refresh токена в секундах
 
 
+class AddressAutocompleteConfig(BaseModel):
+    enabled: bool  # Включены ли подсказки адреса
+    provider: str  # Провайдер подсказок (dadata)
+    country: str  # Страна по умолчанию (ISO-код)
+
+
 def get_auth_config() -> AuthConfig:
     """Получает конфигурацию аутентификации из переменных окружения"""
     auth_mode = os.getenv("AUTH_MODE", "otp")
@@ -47,6 +53,30 @@ def get_auth_config() -> AuthConfig:
 def get_auth_config_endpoint():
     """Публичная конфигурация авторизации для headless витрины"""
     config = get_auth_config()
+
+    # Возвращаем ответ с кэш-заголовками
+    response = JSONResponse(content=config.model_dump())
+    response.headers["Cache-Control"] = "public, max-age=60"
+    response.headers["ETag"] = f'"{hash(str(config.model_dump()))}"'
+
+    return response
+
+
+def get_address_config() -> AddressAutocompleteConfig:
+    """Получает конфигурацию автодополнения адресов"""
+    from ..address_config import address_config  # type: ignore
+
+    return AddressAutocompleteConfig(
+        enabled=address_config.enabled,
+        provider=address_config.provider.value,
+        country=address_config.default_country,
+    )
+
+
+@router.get("/meta/address-config", response_model=AddressAutocompleteConfig)
+def get_address_config_endpoint():
+    """Публичная конфигурация автодополнения адреса"""
+    config = get_address_config()
 
     # Возвращаем ответ с кэш-заголовками
     response = JSONResponse(content=config.model_dump())

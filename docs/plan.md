@@ -4,29 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-092
-  title: Checkout: POST /orders (гостевой + авторизованный), серверные валидации
-  task_ref: PLAN-CORE-092
-  depends_on: []
-  produces: []
-  acceptance: []
-```
-
-```yaml
-step:
-  id: PLAN-CORE-093
-  title: Платёжный эмулятор и статусы оплат, Idempotency-Key
-  task_ref: PLAN-CORE-093
-  depends_on: []
-  produces: []
-  acceptance: []
-```
-
-```yaml
-step:
-  id: PLAN-CORE-094
-  title: Guest UX: magic-link/OTP после оплаты, гостевая ссылка на заказ
-  task_ref: PLAN-CORE-094
+  id: PLAN-CORE-095
+  title: Address autocomplete (DaData) — конфиг и прокси эндпоинт
+  task_ref: PLAN-CORE-095
   depends_on: []
   produces: []
   acceptance: []
