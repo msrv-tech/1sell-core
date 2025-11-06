@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 import threading
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from sqlalchemy import MetaData, Table, select
 from fastapi.testclient import TestClient
 
