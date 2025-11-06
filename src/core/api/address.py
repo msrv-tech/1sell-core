@@ -3,17 +3,15 @@ from __future__ import annotations
 import time
 import logging
 import hashlib
-import json
 from collections import OrderedDict
 from typing import Optional, Dict, Tuple
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Query, Request, Response, HTTPException
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..address_config import address_config
-from ..services.dadata_client import get_dadata_client, AddressSuggestion
+from ..services.dadata_client import get_dadata_client
 from ..mw.ratelimit import TokenBucket
 
 
