@@ -18,6 +18,7 @@ celery_app = Celery(
         "src.core.tasks.cleanup",
         "src.core.tasks.exports",
         "src.core.tasks.media",
+        "src.core.tasks.email",
     ]
 )
 
@@ -58,6 +59,14 @@ celery_app.conf.beat_schedule = {
         "task": "src.core.tasks.media.batch_resize_images",
         "schedule": crontab(hour="6", minute="0"),  # Daily at 6:00 AM
         "kwargs": {"entity_type": "product", "limit": 50},
+    },
+    "send-pending-emails": {
+        "task": "src.core.tasks.email.send_pending_emails",
+        "schedule": crontab(minute="*/5"),  # Каждые 5 минут
+    },
+    "send-high-priority-emails": {
+        "task": "src.core.tasks.email.send_high_priority_emails",
+        "schedule": crontab(minute="*"),  # Каждую минуту для быстрой доставки OTP
     },
 }
 

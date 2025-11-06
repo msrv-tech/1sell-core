@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional  # noqa: F401 - kept for forward compatibility
 
@@ -20,6 +21,7 @@ from ..repositories.access_tokens import AccessTokensRepository
 from .health import Counter, _registry  # reuse prometheus registry
 from ..repositories.email_outbox import EmailOutboxRepository
 from ..services.email_templates import render_signup_verification, render_password_reset
+from ..services.email_sender import EmailSender
 from ..repositories.password_resets import PasswordResetsRepository
 
 
@@ -33,6 +35,31 @@ _confirm_total = Counter(
 _token_issued_total = Counter(
     "auth_token_issued_total", "Total auth tokens issued", registry=_registry
 )
+
+
+def _send_otp_email_sync(email_id: int, to_email: str, subject: str, body: str, timeout: int = 3) -> None:
+    """
+    Фоновая функция для синхронной отправки OTP письма.
+    Запускается в отдельном потоке, чтобы не блокировать основной поток ответа.
+    """
+    try:
+        email_sender = EmailSender()
+        success = email_sender.send_email_sync(
+            to_email=to_email,
+            subject=subject,
+            body=body,
+            timeout=timeout,
+        )
+        
+        if success:
+            # Помечаем как отправленное
+            with session_scope() as s:
+                email_outbox = EmailOutboxRepository(s)
+                email_outbox.mark_as_sent(email_id)
+                s.commit()
+    except Exception:
+        # Фоллбек: письмо остается в очереди для асинхронной отправки
+        pass
 
 
 def _hash_password(pw: str) -> str:
@@ -215,15 +242,26 @@ def signup(
             loc = accept_language or request.headers.get("accept-language") or "en"
 
         tpl = render_signup_verification(loc, code)
-        EmailOutboxRepository(s).enqueue(
+        email_outbox = EmailOutboxRepository(s)
+        email_id = email_outbox.enqueue(
             str(req.email),
             tpl["subject"],
             tpl["body"],
             loc,
             "signup_verification",
             {"code": code},
+            priority=1,  # Высокий приоритет для OTP кодов
         )
         s.commit()
+        
+        # Синхронная попытка отправки в фоне (таймаут 3 секунды)
+        # Запускаем в отдельном потоке, чтобы не блокировать ответ
+        thread = threading.Thread(
+            target=_send_otp_email_sync,
+            args=(email_id, str(req.email), tpl["subject"], tpl["body"], 3),
+            daemon=True,
+        )
+        thread.start()
 
         # В dev режиме возвращаем код для тестирования
         if os.getenv("EXPOSE_CONFIRM_CODE") == "1":
@@ -414,15 +452,27 @@ def password_reset_start(
         else:
             loc = accept_language or request.headers.get("accept-language") or "en"
         tpl = render_password_reset(loc, code)
-        EmailOutboxRepository(s).enqueue(
+        email_outbox = EmailOutboxRepository(s)
+        email_id = email_outbox.enqueue(
             str(req.email),
             tpl["subject"],
             tpl["body"],
             loc,
             "password_reset",
             {"code": code},
+            priority=1,  # Высокий приоритет для OTP кодов
         )
         s.commit()
+        
+        # Синхронная попытка отправки в фоне (таймаут 3 секунды)
+        # Запускаем в отдельном потоке, чтобы не блокировать ответ
+        thread = threading.Thread(
+            target=_send_otp_email_sync,
+            args=(email_id, str(req.email), tpl["subject"], tpl["body"], 3),
+            daemon=True,
+        )
+        thread.start()
+        
         return {"status": "ok"}
 
 
