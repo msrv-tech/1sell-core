@@ -9,6 +9,7 @@ from typing import Optional  # noqa: F401 - kept for forward compatibility
 import secrets
 
 from fastapi import APIRouter, HTTPException, Header, Request, Depends
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import MetaData, Table, select, update, delete
 from sqlalchemy.orm import Session
@@ -207,7 +208,7 @@ class TokenResponse(BaseModel):
 
 
 class AuthConfig(BaseModel):
-    auth_mode: str  # "otp" или "password"
+    auth_mode: str  # "otp", "password", "otp+password"
     oauth_providers: list[str]  # ["google", "vk"]
     access_ttl_seconds: int  # TTL access токена в секундах
     refresh_ttl_seconds: int  # TTL refresh токена в секундах
@@ -228,6 +229,12 @@ def signup(
     accept_language: str | None = Header(default=None, alias="Accept-Language"),
 ):
     """Инициирует регистрацию с отправкой OTP кода"""
+    auth_mode = os.getenv("AUTH_MODE", "otp")
+    allow_password = auth_mode in {"password", "otp+password"}
+
+    if req.password and not allow_password:
+        return JSONResponse(status_code=404, content={"error": "Registration failed"})
+
     with session_scope() as s:
         users = UsersRepository(s)
         email_otps = EmailOtpsRepository(s)
