@@ -157,7 +157,9 @@ class DaDataClient:
 
         # Добавляем фильтр по стране, если указана
         if country:
-            payload["locations"] = [{"country": country}]
+            # DaData ожидает ISO-код страны в поле country_iso_code
+            # (строка country принимает полное название страны и не работает для "RU")
+            payload["locations"] = [{"country_iso_code": country}]
 
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
