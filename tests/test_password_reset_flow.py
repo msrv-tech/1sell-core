@@ -27,7 +27,7 @@ def test_password_reset_flow():
             .first()
         )
         assert row
-        m = re.search(r"([0-9a-f]{6})", row["body"])
+        m = re.search(r"([0-9]{4})", row["body"])
         assert m
         code = m.group(1)
     # confirm reset

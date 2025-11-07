@@ -517,9 +517,7 @@ def password_reset_start(
         u = users.get_by_email(str(req.email))
         if not u:
             return {"status": "ok"}
-        code = hashlib.sha1(
-            (str(req.email) + str(datetime.now().timestamp())).encode("utf-8")
-        ).hexdigest()[:6]
+        code = f"{secrets.randbelow(10000):04d}"
         PasswordResetsRepository(s).create(
             int(u["id"]), code, datetime.now(timezone.utc) + timedelta(minutes=30)
         )

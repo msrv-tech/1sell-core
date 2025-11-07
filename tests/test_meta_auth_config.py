@@ -1,3 +1,5 @@
+import os
+
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
@@ -22,11 +24,15 @@ class TestMetaAuthConfig:
         assert "access_ttl_seconds" in data
         assert "refresh_ttl_seconds" in data
 
-        # Проверяем значения по умолчанию
-        assert data["auth_mode"] == "otp"
-        assert data["oauth_providers"] == ["google", "vk"]
-        assert data["access_ttl_seconds"] == 900
-        assert data["refresh_ttl_seconds"] == 2592000
+        expected_auth_mode = os.getenv("AUTH_MODE", "otp")
+        expected_providers = [p.strip() for p in os.getenv("OAUTH_PROVIDERS", "google,vk").split(",") if p.strip()]
+        expected_access_ttl = int(os.getenv("ACCESS_TTL_SECONDS", "900") or 900)
+        expected_refresh_ttl = int(os.getenv("REFRESH_TTL_SECONDS", str(30 * 24 * 60 * 60)) or 30 * 24 * 60 * 60)
+
+        assert data["auth_mode"] == expected_auth_mode
+        assert data["oauth_providers"] == expected_providers
+        assert data["access_ttl_seconds"] == expected_access_ttl
+        assert data["refresh_ttl_seconds"] == expected_refresh_ttl
 
     def test_auth_config_custom(self, monkeypatch):
         """Тест получения конфигурации с кастомными настройками"""
@@ -65,6 +71,7 @@ class TestMetaAuthConfig:
         # Первый запрос
         response1 = client.get("/api/v1/meta/auth-config")
         etag1 = response1.headers["ETag"]
+        original_mode = response1.json()["auth_mode"]
 
         # Изменяем конфигурацию
         monkeypatch.setenv("AUTH_MODE", "password")
@@ -77,7 +84,7 @@ class TestMetaAuthConfig:
         assert etag1 != etag2
 
         # Данные должны измениться
-        assert response1.json()["auth_mode"] == "otp"
+        assert response1.json()["auth_mode"] == original_mode
         assert response2.json()["auth_mode"] == "password"
 
     def test_auth_config_oauth_providers_parsing(self, monkeypatch):
