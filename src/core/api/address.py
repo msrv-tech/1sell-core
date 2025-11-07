@@ -7,6 +7,7 @@ from collections import OrderedDict
 from typing import Optional, Dict, Tuple
 from datetime import datetime, timedelta
 
+import httpx
 from fastapi import APIRouter, Query, Request, Response, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -319,6 +320,27 @@ async def suggest_address(
         _address_errors_total.labels(error_type="validation_error").inc()
         _address_requests_total.labels(status="400").inc()
         raise HTTPException(status_code=400, detail=str(e))
+    except httpx.RequestError as e:
+        _address_errors_total.labels(error_type="provider_unavailable").inc()
+        _address_requests_total.labels(status="503").inc()
+        logger.warning(
+            "address_suggestion_provider_unavailable",
+            extra={
+                "error": str(e),
+                "query_length": len(q),
+                "country": country,
+            },
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "address_provider_unavailable",
+                "error": {
+                    "code": "address_provider_unavailable",
+                    "message": "Unable to reach address provider",
+                },
+            },
+        )
     except Exception as e:
         _address_errors_total.labels(error_type="internal_error").inc()
         _address_requests_total.labels(status="500").inc()
