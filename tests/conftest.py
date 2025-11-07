@@ -8,6 +8,7 @@ import pytest
 os.environ.setdefault("ACCESS_TTL_SECONDS", "900")
 os.environ.setdefault("REFRESH_TTL_SECONDS", "2592000")
 os.environ.setdefault("ENV", "test")
+os.environ.setdefault("AUTH_MODE", "otp+password")
 
 # Глушим SMTP настройки в тестовой среде
 os.environ["SMTP_HOST"] = ""
