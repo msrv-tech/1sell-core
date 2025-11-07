@@ -10,7 +10,7 @@ import secrets
 
 from fastapi import APIRouter, HTTPException, Header, Request, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, constr
 from sqlalchemy import MetaData, Table, select, update, delete
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,36 @@ def _get_refresh_ttl_seconds() -> int:
     except (TypeError, ValueError):
         ttl = 30 * 24 * 60 * 60
     return max(ttl, 60)
+
+
+def _issue_tokens(s: Session, user_id: int, request: Request) -> TokenResponse:
+    access_tokens = AccessTokensRepository(s)
+    refresh_tokens = RefreshTokensRepository(s)
+
+    access_token = secrets.token_urlsafe(32)
+    refresh_token = secrets.token_urlsafe(32)
+    family_id = secrets.token_urlsafe(16)
+
+    access_expires_in = _get_access_ttl_seconds()
+    refresh_ttl_seconds = _get_refresh_ttl_seconds()
+
+    refresh_expires_at = datetime.now(timezone.utc) + timedelta(seconds=refresh_ttl_seconds)
+    refresh_tokens.create(user_id, refresh_token, family_id, refresh_expires_at)
+
+    access_expires_at = datetime.now(timezone.utc) + timedelta(seconds=access_expires_in)
+    access_tokens.create(user_id, access_token, access_expires_at)
+
+    guest_token = request.cookies.get("guest_token")
+    if guest_token:
+        _merge_guest_cart_to_user(s, user_id, guest_token)
+
+    _token_issued_total.inc()
+
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=access_expires_in,
+    )
 
 
 def _send_otp_email_sync(email_id: int, to_email: str, subject: str, body: str, timeout: int = 3) -> None:
@@ -196,6 +226,11 @@ class LoginRequest(BaseModel):
     otp_code: str | None = None  # OTP код для входа
 
 
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: constr(min_length=8)
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 
@@ -294,6 +329,44 @@ def signup(
         return {"status": "ok"}
 
 
+@router.post("/auth/register")
+def password_register(
+    req: RegisterRequest,
+    request: Request,
+    accept_language: str | None = Header(default=None, alias="Accept-Language"),
+):
+    """Регистрация пользователя в парольном потоке."""
+
+    auth_mode = os.getenv("AUTH_MODE", "otp")
+    allow_password = auth_mode in {"password", "otp+password"}
+
+    if allow_password:
+        with session_scope() as s:
+            users = UsersRepository(s)
+
+            if users.get_by_email(str(req.email)):
+                raise HTTPException(status_code=409, detail="email_exists")
+
+            password_hash = _hash_password(req.password)
+            user_id = users.create(str(req.email), password_hash)
+            users.confirm(user_id)
+            _signup_total.inc()
+
+            token_response = _issue_tokens(s, user_id, request)
+            s.commit()
+            return token_response
+
+    # OTP режим: отправляем код подтверждения через стандартный поток
+    with session_scope() as s:
+        users = UsersRepository(s)
+        if users.get_by_email(str(req.email)):
+            raise HTTPException(status_code=409, detail="email_exists")
+
+    signup_payload = SignupRequest(email=req.email)
+    signup_result = signup(signup_payload, request, accept_language)
+    return JSONResponse(status_code=202, content=signup_result)
+
+
 @router.post("/auth/confirm")
 def confirm(req: ConfirmRequest):
     """Подтверждает OTP код и завершает регистрацию"""
@@ -330,8 +403,6 @@ def login(req: LoginRequest, request: Request):
     with session_scope() as s:
         users = UsersRepository(s)
         email_otps = EmailOtpsRepository(s)
-        refresh_tokens = RefreshTokensRepository(s)
-        access_tokens = AccessTokensRepository(s)
 
         # Проверяем способ аутентификации
         if not req.otp_code and not req.password:
@@ -362,40 +433,9 @@ def login(req: LoginRequest, request: Request):
         else:
             raise HTTPException(status_code=400, detail="password_or_otp_required")
 
-        # Генерируем токены
-        access_token = secrets.token_urlsafe(32)
-        refresh_token = secrets.token_urlsafe(32)
-        family_id = secrets.token_urlsafe(16)
-
-        # Сроки жизни токенов
-        access_expires_in = _get_access_ttl_seconds()
-        refresh_ttl_seconds = _get_refresh_ttl_seconds()
-        refresh_expires_at = datetime.now(timezone.utc) + timedelta(seconds=refresh_ttl_seconds)
-
-        # Сохраняем refresh токен
-        refresh_tokens.create(
-            int(user["id"]), refresh_token, family_id, refresh_expires_at
-        )
-
-        # Сохраняем access токен
-        access_expires_at = datetime.now(timezone.utc) + timedelta(
-            seconds=access_expires_in
-        )
-        access_tokens.create(int(user["id"]), access_token, access_expires_at)
-
-        # Мёрджим корзину гостя в корзину пользователя, если есть guest_token
-        guest_token = request.cookies.get("guest_token")
-        if guest_token:
-            _merge_guest_cart_to_user(s, int(user["id"]), guest_token)
-
+        token_response = _issue_tokens(s, int(user["id"]), request)
         s.commit()
-        _token_issued_total.inc()
-
-        return TokenResponse(
-            access_token=access_token,
-            refresh_token=refresh_token,
-            expires_in=access_expires_in,
-        )
+        return token_response
 
 
 @router.post("/auth/refresh", response_model=TokenResponse)

@@ -51,6 +51,57 @@ class TestAuthSignup:
         assert response2.json()["status"] == "ok"
 
 
+class TestAuthRegister:
+    """Тесты для эндпоинта POST /auth/register"""
+
+    def test_register_password_mode(self, monkeypatch):
+        monkeypatch.setenv("AUTH_MODE", "password")
+        email = "register-password@example.com"
+
+        response = client.post(
+            "/api/v1/auth/register",
+            json={"email": email, "password": "StrongPass123"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "access_token" in data
+        assert data["token_type"] == "bearer"
+        assert data["expires_in"] > 0
+
+    def test_register_otp_mode(self, monkeypatch):
+        monkeypatch.setenv("AUTH_MODE", "otp")
+        monkeypatch.setenv("EXPOSE_CONFIRM_CODE", "1")
+        email = "register-otp@example.com"
+
+        response = client.post(
+            "/api/v1/auth/register",
+            json={"email": email, "password": "StrongPass123"},
+        )
+
+        assert response.status_code == 202
+        data = response.json()
+        assert data["status"] == "ok"
+        assert "code" in data
+
+    def test_register_conflict(self, monkeypatch):
+        monkeypatch.setenv("AUTH_MODE", "password")
+        email = "register-conflict@example.com"
+
+        first = client.post(
+            "/api/v1/auth/register",
+            json={"email": email, "password": "StrongPass123"},
+        )
+        assert first.status_code == 200
+
+        second = client.post(
+            "/api/v1/auth/register",
+            json={"email": email, "password": "StrongPass123"},
+        )
+
+        assert second.status_code == 409
+
+
 class TestAuthConfirm:
     """Тесты для эндпоинта POST /auth/confirm"""
 
