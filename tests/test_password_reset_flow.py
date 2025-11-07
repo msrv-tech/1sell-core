@@ -14,7 +14,7 @@ def test_password_reset_flow():
     r1 = client.post("/api/v1/auth/signup", json={"email": email, "password": "old"})
     assert r1.status_code == 200
     # start reset
-    r2 = client.post("/api/v1/auth/password/reset/start", json={"email": email})
+    r2 = client.post("/api/v1/auth/reset/request", json={"email": email})
     assert r2.status_code == 200
     # Достаём код из email_outbox
     from src.core.db import session_scope as _scope
@@ -32,7 +32,7 @@ def test_password_reset_flow():
         code = m.group(1)
     # confirm reset
     r4 = client.post(
-        "/api/v1/auth/password/reset/confirm",
+        "/api/v1/auth/reset/confirm",
         json={"email": email, "code": code, "new_password": "newpass"},
     )
     assert r4.status_code == 200

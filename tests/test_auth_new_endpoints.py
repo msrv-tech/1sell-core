@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
@@ -56,7 +58,7 @@ class TestAuthRegister:
 
     def test_register_password_mode(self, monkeypatch):
         monkeypatch.setenv("AUTH_MODE", "password")
-        email = "register-password@example.com"
+        email = f"register-password-{uuid.uuid4().hex[:6]}@example.com"
 
         response = client.post(
             "/api/v1/auth/register",
@@ -72,7 +74,7 @@ class TestAuthRegister:
     def test_register_otp_mode(self, monkeypatch):
         monkeypatch.setenv("AUTH_MODE", "otp")
         monkeypatch.setenv("EXPOSE_CONFIRM_CODE", "1")
-        email = "register-otp@example.com"
+        email = f"register-otp-{uuid.uuid4().hex[:6]}@example.com"
 
         response = client.post(
             "/api/v1/auth/register",
@@ -86,7 +88,7 @@ class TestAuthRegister:
 
     def test_register_conflict(self, monkeypatch):
         monkeypatch.setenv("AUTH_MODE", "password")
-        email = "register-conflict@example.com"
+        email = f"register-conflict-{uuid.uuid4().hex[:6]}@example.com"
 
         first = client.post(
             "/api/v1/auth/register",
@@ -100,6 +102,9 @@ class TestAuthRegister:
         )
 
         assert second.status_code == 409
+        error = second.json()["error"]
+        assert error["code"] == "email_exists"
+        assert "registered" in error["message"]
 
 
 class TestAuthConfirm:

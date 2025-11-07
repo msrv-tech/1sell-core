@@ -345,7 +345,13 @@ def password_register(
             users = UsersRepository(s)
 
             if users.get_by_email(str(req.email)):
-                raise HTTPException(status_code=409, detail="email_exists")
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "email_exists",
+                        "message": "Email already registered",
+                    },
+                )
 
             password_hash = _hash_password(req.password)
             user_id = users.create(str(req.email), password_hash)
@@ -360,7 +366,13 @@ def password_register(
     with session_scope() as s:
         users = UsersRepository(s)
         if users.get_by_email(str(req.email)):
-            raise HTTPException(status_code=409, detail="email_exists")
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "email_exists",
+                    "message": "Email already registered",
+                },
+            )
 
     signup_payload = SignupRequest(email=req.email)
     signup_result = signup(signup_payload, request, accept_language)
@@ -494,7 +506,7 @@ class ResetStartRequest(BaseModel):
     email: EmailStr
 
 
-@router.post("/auth/password/reset/start")
+@router.post("/auth/reset/request")
 def password_reset_start(
     req: ResetStartRequest,
     request: Request,
@@ -549,7 +561,7 @@ class ResetConfirmRequest(BaseModel):
     new_password: str
 
 
-@router.post("/auth/password/reset/confirm")
+@router.post("/auth/reset/confirm")
 def password_reset_confirm(req: ResetConfirmRequest):
     with session_scope() as s:
         users = UsersRepository(s)

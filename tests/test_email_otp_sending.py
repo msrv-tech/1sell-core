@@ -47,7 +47,7 @@ class TestEmailPriority:
         client.post("/api/v1/auth/signup", json={"email": email, "password": "test123"})
         
         # Запрашиваем сброс пароля
-        response = client.post("/api/v1/auth/password/reset/start", json={"email": email})
+        response = client.post("/api/v1/auth/reset/request", json={"email": email})
 
         assert response.status_code == 200
         with session_scope() as s:
