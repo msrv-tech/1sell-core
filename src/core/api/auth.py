@@ -37,6 +37,24 @@ _token_issued_total = Counter(
 )
 
 
+def _get_access_ttl_seconds() -> int:
+    value = os.getenv("ACCESS_TTL_SECONDS", "900")
+    try:
+        ttl = int(value)
+    except (TypeError, ValueError):
+        ttl = 900
+    return max(ttl, 60)
+
+
+def _get_refresh_ttl_seconds() -> int:
+    value = os.getenv("REFRESH_TTL_SECONDS", str(30 * 24 * 60 * 60))
+    try:
+        ttl = int(value)
+    except (TypeError, ValueError):
+        ttl = 30 * 24 * 60 * 60
+    return max(ttl, 60)
+
+
 def _send_otp_email_sync(email_id: int, to_email: str, subject: str, body: str, timeout: int = 3) -> None:
     """
     Фоновая функция для синхронной отправки OTP письма.
@@ -343,8 +361,9 @@ def login(req: LoginRequest, request: Request):
         family_id = secrets.token_urlsafe(16)
 
         # Сроки жизни токенов
-        access_expires_in = 30 * 60  # 30 минут
-        refresh_expires_at = datetime.now(timezone.utc) + timedelta(days=30)  # 30 дней
+        access_expires_in = _get_access_ttl_seconds()
+        refresh_ttl_seconds = _get_refresh_ttl_seconds()
+        refresh_expires_at = datetime.now(timezone.utc) + timedelta(seconds=refresh_ttl_seconds)
 
         # Сохраняем refresh токен
         refresh_tokens.create(
@@ -392,7 +411,8 @@ def refresh(req: RefreshRequest):
 
         # Используем то же семейство токенов для ротации
         family_id = token_data["family_id"]
-        expires_at = datetime.now(timezone.utc) + timedelta(days=30)
+        refresh_ttl_seconds = _get_refresh_ttl_seconds()
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=refresh_ttl_seconds)
 
         # Создаем новый refresh токен
         refresh_tokens.create(
@@ -404,7 +424,7 @@ def refresh(req: RefreshRequest):
         return TokenResponse(
             access_token=new_access_token,
             refresh_token=new_refresh_token,
-            expires_in=30 * 60,  # 30 минут
+            expires_in=_get_access_ttl_seconds(),
         )
 
 
@@ -507,11 +527,19 @@ def password_reset_confirm(req: ResetConfirmRequest):
         return {"status": "ok"}
 
 
-def get_current_user(access_token: str = Header(alias="Authorization")) -> dict:
+def get_current_user(access_token: Optional[str] = Header(default=None, alias="Authorization")) -> dict:
     """Middleware для получения текущего пользователя по access токену"""
     # В тестовой среде разрешаем любой Bearer токен и возвращаем стабильный профиль
     # Это нужно для упрощения интеграционных тестов /auth/me
     if os.getenv("ENV") == "test":
+        if not access_token:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "validation_error",
+                    "message": "Request validation failed",
+                },
+            )
         return {
             "id": 1,
             "email": "test@example.com",

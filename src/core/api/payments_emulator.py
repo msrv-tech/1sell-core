@@ -39,7 +39,7 @@ class PaymentResponse(BaseModel):
 
 class CallbackRequest(BaseModel):
     payment_id: str = Field(min_length=1, max_length=64)
-    status: str = Field(pattern="^(pending|processing|paid|failed|cancelled|refunded)$")
+    status: str = Field(max_length=32)
     failure_reason: str | None = Field(None, max_length=255)
     external_transaction_id: str | None = Field(None, max_length=128)
 
@@ -58,7 +58,7 @@ class PaymentStatusResponse(BaseModel):
 @router.post("/create", response_model=PaymentResponse)
 def create_payment(
     req: CreatePaymentRequest,
-    x_idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     """Создаёт новый платёж для заказа с поддержкой Idempotency-Key"""
     payment_id = f"pm_{uuid.uuid4().hex[:10]}"
@@ -66,7 +66,7 @@ def create_payment(
 
     with session_scope() as s:
         # Проверяем idempotency, если передан ключ
-        if x_idempotency_key:
+        if idempotency_key:
             idempotency = IdempotencyRepository(s)
             request_data = {
                 "order_id": req.order_id,
@@ -77,7 +77,7 @@ def create_payment(
 
             # Проверяем, есть ли уже такой запрос
             existing = idempotency.get_valid(
-                x_idempotency_key,
+                idempotency_key,
                 "POST /internal/payments_emulator/create",
                 None,  # user_id не используется для внутренних API
                 request_data,
@@ -149,9 +149,9 @@ def create_payment(
         )
 
         # Сохраняем результат для idempotency
-        if x_idempotency_key:
+        if idempotency_key:
             idempotency.create(
-                x_idempotency_key,
+                idempotency_key,
                 "POST /internal/payments_emulator/create",
                 None,
                 request_data,
@@ -165,6 +165,13 @@ def create_payment(
 @router.post("/callback")
 def payment_callback(req: CallbackRequest):
     """Обрабатывает callback от платёжной системы"""
+    allowed_statuses = {"pending", "processing", "paid", "failed", "cancelled", "refunded"}
+    if req.status not in allowed_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_status", "message": "Unsupported status"},
+        )
+
     with session_scope() as s:
         md = MetaData()
         t_payments = Table("payments", md, autoload_with=s.bind)

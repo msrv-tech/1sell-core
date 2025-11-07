@@ -8,10 +8,11 @@ from typing import Optional, Dict, Tuple
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Query, Request, Response, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from ..address_config import address_config
-from ..services.dadata_client import get_dadata_client
+from .. import address_config as address_config_module
+from ..services import dadata_client as dadata_client_module
 from ..mw.ratelimit import TokenBucket
 
 
@@ -111,7 +112,7 @@ class LRUCache:
 
 
 # Глобальный кэш
-_address_cache = LRUCache(max_size=1000, ttl_seconds=address_config.cache_ttl_seconds)
+_address_cache = LRUCache(max_size=1000, ttl_seconds=address_config_module.address_config.cache_ttl_seconds)
 
 # Rate limiting per IP для адресов (дополнительно к глобальному)
 _address_rate_limiters: Dict[str, TokenBucket] = {}
@@ -165,8 +166,9 @@ async def suggest_address(
     q: str = Query(..., min_length=2, max_length=256, description="Строка адреса для подсказки"),
     country: str = Query(default="RU", description="ISO-код страны (по умолчанию RU)"),
     limit: int = Query(default=10, ge=1, le=20, description="Максимум результатов"),
-    request: Request = None,
-    response: Response = None,
+    *,
+    request: Request,
+    response: Response,
 ) -> list[AddressSuggestionResponse]:
     """
     Получает подсказки адресов через DaData API с кэшированием и rate limiting
@@ -174,24 +176,39 @@ async def suggest_address(
     start_time = time.perf_counter()
 
     # Проверяем, включено ли автодополнение
-    if not address_config.is_enabled():
+    config = address_config_module.address_config
+
+    if not config.is_enabled():
         _address_errors_total.labels(error_type="disabled").inc()
-        if response:
-            response.headers["RateLimit-Limit"] = str(int(address_config.max_qps_per_ip))
-            response.headers["RateLimit-Remaining"] = "0"
-            response.headers["RateLimit-Reset"] = "60"
-        raise HTTPException(status_code=503, detail="address_autocomplete_disabled")
+        response.headers["RateLimit-Limit"] = str(int(config.max_qps_per_ip))
+        response.headers["RateLimit-Remaining"] = "0"
+        response.headers["RateLimit-Reset"] = "60"
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "address_autocomplete_disabled",
+                "error": {
+                    "code": "address_autocomplete_disabled",
+                    "message": "address_autocomplete_disabled",
+                },
+            },
+        )
 
     # Проверяем минимальную длину запроса
-    if len(q) < address_config.min_query_length:
+    if len(q) < config.min_query_length:
         _address_errors_total.labels(error_type="invalid_query").inc()
-        if response:
-            response.headers["RateLimit-Limit"] = str(int(address_config.max_qps_per_ip))
-            response.headers["RateLimit-Remaining"] = "0"
-            response.headers["RateLimit-Reset"] = "60"
-        raise HTTPException(
+        response.headers["RateLimit-Limit"] = str(int(config.max_qps_per_ip))
+        response.headers["RateLimit-Remaining"] = "0"
+        response.headers["RateLimit-Reset"] = "60"
+        return JSONResponse(
             status_code=400,
-            detail=f"query_too_short: minimum_length_is_{address_config.min_query_length}",
+            content={
+                "detail": f"query_too_short: minimum_length_is_{config.min_query_length}",
+                "error": {
+                    "code": "query_too_short",
+                    "message": f"minimum_length_is_{config.min_query_length}",
+                },
+            },
         )
 
     # Rate limiting per IP для адресов
@@ -199,33 +216,40 @@ async def suggest_address(
     rate_limit_key = f"address:{client_ip}"
     if rate_limit_key not in _address_rate_limiters:
         _address_rate_limiters[rate_limit_key] = TokenBucket(
-            rps=address_config.max_qps_per_ip,
-            burst=int(address_config.max_qps_per_ip * 2),
+            rps=config.max_qps_per_ip,
+            burst=max(1, int(config.max_qps_per_ip)),
         )
     else:
         # Обновляем параметры rate limiter, если они изменились
         bucket = _address_rate_limiters[rate_limit_key]
-        if bucket.rps != address_config.max_qps_per_ip:
+        if bucket.rps != config.max_qps_per_ip:
             _address_rate_limiters[rate_limit_key] = TokenBucket(
-                rps=address_config.max_qps_per_ip,
-                burst=int(address_config.max_qps_per_ip * 2),
+                rps=config.max_qps_per_ip,
+                burst=max(1, int(config.max_qps_per_ip)),
             )
 
     bucket = _address_rate_limiters[rate_limit_key]
     if not bucket.allow():
         _address_rate_limit_rejections_total.inc()
         _address_requests_total.labels(status="429").inc()
-        if response:
-            response.headers["RateLimit-Limit"] = str(int(address_config.max_qps_per_ip))
-            response.headers["RateLimit-Remaining"] = "0"
-            response.headers["RateLimit-Reset"] = "60"
-        raise HTTPException(status_code=429, detail="rate_limit_exceeded")
+        response.headers["RateLimit-Limit"] = str(int(config.max_qps_per_ip))
+        response.headers["RateLimit-Remaining"] = "0"
+        response.headers["RateLimit-Reset"] = "60"
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": "rate_limit_exceeded",
+                "error": {
+                    "code": "rate_limit_exceeded",
+                    "message": "rate_limit_exceeded",
+                },
+            },
+        )
 
     # Устанавливаем заголовки rate limit
-    if response:
-        response.headers["RateLimit-Limit"] = str(int(address_config.max_qps_per_ip))
-        response.headers["RateLimit-Remaining"] = str(max(0, int(bucket.tokens)))
-        response.headers["RateLimit-Reset"] = "60"
+    response.headers["RateLimit-Limit"] = str(int(config.max_qps_per_ip))
+    response.headers["RateLimit-Remaining"] = str(max(0, int(bucket.tokens)))
+    response.headers["RateLimit-Reset"] = "60"
 
     # Проверяем кэш
     cached_result = _address_cache.get(q, country)
@@ -246,7 +270,7 @@ async def suggest_address(
 
     # Запрос к DaData
     try:
-        client = get_dadata_client()
+        client = dadata_client_module.get_dadata_client()
         suggestions = await client.suggest_address(query=q, country=country, limit=limit)
 
         # Преобразуем в формат ответа

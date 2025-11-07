@@ -7,7 +7,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.status import HTTP_400_BAD_REQUEST, HTTP_500_INTERNAL_SERVER_ERROR
+from starlette.status import (
+    HTTP_400_BAD_REQUEST,
+    HTTP_422_UNPROCESSABLE_ENTITY,
+    HTTP_500_INTERNAL_SERVER_ERROR,
+)
 
 from ..logging import get_trace_id
 
@@ -63,14 +67,21 @@ def register_error_handlers(app: FastAPI) -> None:
                 "trace_id": get_trace_id(),
                 "path": request.url.path,
                 "method": request.method,
-                "status": HTTP_400_BAD_REQUEST,
+                "status": HTTP_422_UNPROCESSABLE_ENTITY,
             },
         )
-        return _error_response(
-            HTTP_400_BAD_REQUEST,
-            code="validation_error",
-            message="Request validation failed",
-            details={"errors": exc.errors()},
+        trace_id = get_trace_id()
+        return JSONResponse(
+            status_code=HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "detail": exc.errors(),
+                "error": {
+                    "code": "validation_error",
+                    "message": "Request validation failed",
+                    "trace_id": trace_id,
+                    "details": {"errors": exc.errors()},
+                },
+            },
         )
 
     @app.exception_handler(Exception)

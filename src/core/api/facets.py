@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 from sqlalchemy import MetaData, Table, select, func, or_, text
 import json
 
@@ -28,8 +28,8 @@ router = APIRouter(tags=["catalog"])
 def list_facets(
     category: Optional[str] = Query(default=None, description="Фильтр по категории"),
     q: Optional[str] = Query(default=None, description="Поисковый запрос"),
-    price_min: Optional[float] = Query(default=None, description="Минимальная цена"),
-    price_max: Optional[float] = Query(default=None, description="Максимальная цена"),
+    price_min: Optional[str] = Query(default=None, description="Минимальная цена"),
+    price_max: Optional[str] = Query(default=None, description="Максимальная цена"),
     filters: Optional[str] = Query(default=None, description="JSON фильтры по атрибутам"),
 ) -> FacetsResponse:
     """Возвращает фасеты для фильтрации каталога"""
@@ -43,6 +43,31 @@ def list_facets(
         t_attribute_definitions = Table(
             "attribute_definitions", md, autoload_with=s.bind
         )
+
+        price_min_value: Optional[float] = None
+        price_max_value: Optional[float] = None
+
+        if price_min is not None:
+            try:
+                price_min_value = float(price_min)
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=400,
+                    detail={"code": "invalid_price_min", "message": "price_min must be a number"},
+                )
+            if price_min_value < 0:
+                price_min_value = None
+
+        if price_max is not None:
+            try:
+                price_max_value = float(price_max)
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=400,
+                    detail={"code": "invalid_price_max", "message": "price_max must be a number"},
+                )
+            if price_max_value < 0:
+                price_max_value = None
 
         # Базовый запрос для получения оферов с фильтрацией
         base_query = (
@@ -58,7 +83,7 @@ def list_facets(
         )
 
         # Добавляем join с ценами если нужна фильтрация по цене
-        if price_min is not None or price_max is not None:
+        if price_min_value is not None or price_max_value is not None:
             base_query = base_query.join(t_prices, t_offers.c.id == t_prices.c.offer_id)
 
         # Применяем фильтры
@@ -85,11 +110,11 @@ def list_facets(
             base_query = base_query.where(t_products.c.title.ilike(f"%{q}%"))
 
         # Фильтрация по цене
-        if price_min is not None or price_max is not None:
-            if price_min is not None:
-                base_query = base_query.where(t_prices.c.amount >= price_min)
-            if price_max is not None:
-                base_query = base_query.where(t_prices.c.amount <= price_max)
+        if price_min_value is not None or price_max_value is not None:
+            if price_min_value is not None:
+                base_query = base_query.where(t_prices.c.amount >= price_min_value)
+            if price_max_value is not None:
+                base_query = base_query.where(t_prices.c.amount <= price_max_value)
 
         # Фильтрация по атрибутам
         if filters:

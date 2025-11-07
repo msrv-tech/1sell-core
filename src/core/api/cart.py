@@ -104,7 +104,7 @@ def _find_or_create_cart(
 
 class CartItem(BaseModel):
     offer_id: constr(min_length=1, max_length=128)
-    qty: conint(ge=1)
+    qty: int
     price: Optional[float] = Field(default=None, description="Snapshot price at the time of adding")
 
 
@@ -118,7 +118,7 @@ class Cart(BaseModel):
 
 class AddItemRequest(BaseModel):
     offer_id: constr(min_length=1, max_length=128)
-    qty: conint(ge=1)
+    qty: int
 
 
 class UpdateItemRequest(BaseModel):
@@ -233,6 +233,13 @@ def add_item(
         t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
         t_stocks = Table("stocks", md, autoload_with=s.bind)
+
+        # валидация количества
+        if body.qty < 1:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_quantity", "message": "qty must be >= 1"},
+            )
 
         # validate offer exists
         exists = s.execute(select(func.count()).select_from(t_offers).where(t_offers.c.id == body.offer_id)).scalar()

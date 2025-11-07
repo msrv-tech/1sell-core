@@ -112,7 +112,7 @@ class TestCookieFirstCart:
             "/api/v1/cart/items",
             json={"offer_id": "WH001-39", "qty": 2},
             params={"cart_id": cart_id},
-            headers={"X-Idempotency-Key": idempotency_key},
+            headers={"Idempotency-Key": idempotency_key},
         )
         assert add_response1.status_code == 201
 
@@ -121,7 +121,7 @@ class TestCookieFirstCart:
             "/api/v1/cart/items",
             json={"offer_id": "WH001-39", "qty": 2},
             params={"cart_id": cart_id},
-            headers={"X-Idempotency-Key": idempotency_key},
+            headers={"Idempotency-Key": idempotency_key},
         )
         assert add_response2.status_code == 201
 

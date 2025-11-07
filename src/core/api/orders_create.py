@@ -168,7 +168,7 @@ def create_order(
     request: Request,
     response: Response,
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
-    x_idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ) -> OrderOut:
     # Генерируем ID заказа, если не передан
     order_id = payload.id or f"order-{uuid.uuid4().hex[:12]}"
@@ -177,7 +177,7 @@ def create_order(
     tenant_id = get_tenant_id()
     with session_scope() as s:
         # Проверяем idempotency, если передан ключ
-        if x_idempotency_key:
+        if idempotency_key:
             idempotency = IdempotencyRepository(s)
             request_data = {
                 "order_id": order_id,
@@ -189,7 +189,7 @@ def create_order(
 
             # Проверяем, есть ли уже такой запрос
             existing = idempotency.get_valid(
-                x_idempotency_key, "POST /orders", x_user_id, request_data
+                idempotency_key, "POST /orders", x_user_id, request_data
             )
 
             if existing:
@@ -273,9 +273,9 @@ def create_order(
             items=validation_result["items"],
         )
 
-        if x_idempotency_key:
+        if idempotency_key:
             idempotency.create(
-                x_idempotency_key,
+                idempotency_key,
                 "POST /orders",
                 x_user_id,
                 request_data,

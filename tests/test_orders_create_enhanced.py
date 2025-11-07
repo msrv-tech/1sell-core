@@ -287,7 +287,7 @@ def test_create_order_idempotency():
     response1 = client.post(
         "/api/v1/orders",
         json=order_data,
-        headers={"X-Idempotency-Key": idempotency_key},
+        headers={"Idempotency-Key": idempotency_key},
     )
 
     assert response1.status_code == 201
@@ -297,7 +297,7 @@ def test_create_order_idempotency():
     response2 = client.post(
         "/api/v1/orders",
         json=order_data,
-        headers={"X-Idempotency-Key": idempotency_key},
+        headers={"Idempotency-Key": idempotency_key},
     )
 
     assert response2.status_code == 201

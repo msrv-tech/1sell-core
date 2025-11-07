@@ -5,6 +5,28 @@ import os
 import sys
 import pytest
 
+os.environ.setdefault("ACCESS_TTL_SECONDS", "900")
+os.environ.setdefault("REFRESH_TTL_SECONDS", "2592000")
+os.environ.setdefault("ENV", "test")
+
+# Глушим SMTP настройки в тестовой среде
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_PORT"] = "465"
+os.environ["SMTP_USERNAME"] = ""
+os.environ["SMTP_PASSWORD"] = ""
+os.environ.setdefault("MAIL_FROM", "")
+
+
+pytest_plugins = ("pytest_asyncio",)
+
+
+@pytest.fixture(autouse=True)
+def reset_auth_ttl(monkeypatch):
+    """Сбрасывает TTL токенов на дефолтные значения перед каждым тестом"""
+    monkeypatch.setenv("ACCESS_TTL_SECONDS", "900")
+    monkeypatch.setenv("REFRESH_TTL_SECONDS", "2592000")
+
+
 # Global flag to ensure seed runs only once
 _seed_executed = False
 
@@ -25,7 +47,17 @@ def clean_database():
             md = MetaData()
             
             # Clean cart-related tables
-            tables_to_clean = ['cart_items', 'carts', 'idempotency_keys', 'user_addresses']
+            tables_to_clean = [
+                'cart_items',
+                'carts',
+                'idempotency_keys',
+                'user_addresses',
+                'email_outbox',
+                'email_otps',
+                'access_tokens',
+                'refresh_tokens',
+                'password_resets',
+            ]
             for table_name in tables_to_clean:
                 try:
                     table = Table(table_name, md, autoload_with=s.bind)

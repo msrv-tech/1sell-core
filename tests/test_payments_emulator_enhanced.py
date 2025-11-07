@@ -185,7 +185,7 @@ def test_payment_emulator_idempotency():
     response1 = client.post(
         "/internal/payments_emulator/create",
         json=payment_data,
-        headers={"X-Idempotency-Key": idempotency_key},
+        headers={"Idempotency-Key": idempotency_key},
     )
 
     assert response1.status_code == 200
@@ -195,7 +195,7 @@ def test_payment_emulator_idempotency():
     response2 = client.post(
         "/internal/payments_emulator/create",
         json=payment_data,
-        headers={"X-Idempotency-Key": idempotency_key},
+        headers={"Idempotency-Key": idempotency_key},
     )
 
     assert response2.status_code == 200

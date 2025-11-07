@@ -5,6 +5,8 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from .. import address_config as address_config_module  # type: ignore
+
 
 router = APIRouter(tags=["meta"])
 
@@ -64,12 +66,11 @@ def get_auth_config_endpoint():
 
 def get_address_config() -> AddressAutocompleteConfig:
     """Получает конфигурацию автодополнения адресов"""
-    from ..address_config import address_config  # type: ignore
-
+    config = address_config_module.address_config
     return AddressAutocompleteConfig(
-        enabled=address_config.enabled,
-        provider=address_config.provider.value,
-        country=address_config.default_country,
+        enabled=config.enabled,
+        provider=config.provider.value,
+        country=config.default_country,
     )
 
 

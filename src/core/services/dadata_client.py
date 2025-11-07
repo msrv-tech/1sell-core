@@ -7,7 +7,7 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
-from ..address_config import address_config
+from .. import address_config as address_config_module
 
 
 logger = logging.getLogger(__name__)
@@ -69,11 +69,14 @@ class DaDataClient:
     """Клиент для работы с DaData API"""
 
     def __init__(self):
-        self.api_key = address_config.dadata_api_key
-        self.secret = address_config.dadata_secret
-        self.base_url = address_config.dadata_base_url
-        self.timeout_ms = address_config.dadata_timeout_ms
-        self.max_retries = address_config.dadata_max_retries
+        config = address_config_module.address_config
+
+        self.api_key = config.dadata_api_key
+        self.secret = config.dadata_secret
+        self.base_url = config.dadata_base_url
+        self.timeout_ms = config.dadata_timeout_ms
+        self.max_retries = config.dadata_max_retries
+        self.min_query_length = config.min_query_length
 
         # Создаём HTTP-клиент с таймаутом
         timeout = httpx.Timeout(self.timeout_ms / 1000.0, connect=5.0)
@@ -138,8 +141,8 @@ class DaDataClient:
         if not self.api_key or not self.secret:
             raise ValueError("DaData API ключи не настроены (DADATA_API_KEY, DADATA_SECRET)")
 
-        if len(query) < address_config.min_query_length:
-            raise ValueError(f"Минимальная длина запроса: {address_config.min_query_length} символов")
+        if len(query) < self.min_query_length:
+            raise ValueError(f"Минимальная длина запроса: {self.min_query_length} символов")
 
         if limit < 1 or limit > 20:
             raise ValueError("Лимит должен быть от 1 до 20")

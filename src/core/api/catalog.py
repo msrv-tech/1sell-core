@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Response, HTTPException
 from sqlalchemy import MetaData, Table, select, func, text
 import hashlib
 import json
@@ -58,10 +58,10 @@ def list_catalog_products(
     ids: Optional[str] = Query(
         default=None, description="Фильтр по ID продуктов (через запятую)"
     ),
-    price_min: Optional[float] = Query(
+    price_min: Optional[str] = Query(
         default=None, description="Минимальная цена (в валюте каталога)"
     ),
-    price_max: Optional[float] = Query(
+    price_max: Optional[str] = Query(
         default=None, description="Максимальная цена (в валюте каталога)"
     ),
     sort: Optional[str] = Query(
@@ -71,6 +71,30 @@ def list_catalog_products(
     response: Response = None,
 ) -> list[ProductPublic]:
     md = MetaData()
+    price_min_value: Optional[float] = None
+    price_max_value: Optional[float] = None
+
+    if price_min is not None:
+        try:
+            price_min_value = float(price_min)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_price_min", "message": "price_min must be a number"},
+            )
+        if price_min_value < 0:
+            price_min_value = None
+
+    if price_max is not None:
+        try:
+            price_max_value = float(price_max)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_price_max", "message": "price_max must be a number"},
+            )
+        if price_max_value < 0:
+            price_max_value = None
     with session_scope() as s:
         t_products = Table("products", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
@@ -202,7 +226,7 @@ def list_catalog_products(
             stmt = stmt.where(t_products.c.title.ilike(f"%{q}%"))
 
         # Фильтрация по цене
-        if price_min is not None or price_max is not None:
+        if price_min_value is not None or price_max_value is not None:
             # Получаем product_id продуктов, которые соответствуют фильтру по цене
             price_filter_stmt = (
                 select(t_offers.c.product_id)
@@ -211,13 +235,13 @@ def list_catalog_products(
                 .where(t_prices.c.price_type == "regular")
             )
 
-            if price_min is not None:
+            if price_min_value is not None:
                 price_filter_stmt = price_filter_stmt.where(
-                    t_prices.c.amount >= price_min
+                    t_prices.c.amount >= price_min_value
                 )
-            if price_max is not None:
+            if price_max_value is not None:
                 price_filter_stmt = price_filter_stmt.where(
-                    t_prices.c.amount <= price_max
+                    t_prices.c.amount <= price_max_value
                 )
 
             # Получаем список product_id, которые соответствуют фильтру по цене
