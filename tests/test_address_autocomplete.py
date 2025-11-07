@@ -2,6 +2,7 @@
 
 import pytest
 from unittest.mock import patch, MagicMock, AsyncMock
+from contextlib import contextmanager
 
 from fastapi.testclient import TestClient
 import httpx
@@ -9,9 +10,33 @@ import httpx
 from src.core.app import create_app
 from src.core.services.dadata_client import DaDataClient, AddressSuggestion
 from src.core.address_config import AddressConfig, AddressProvider
+from src.core import address_config as address_config_module
+from src.core.services import dadata_client as dadata_client_module
 
 
 client = TestClient(create_app())
+
+
+@contextmanager
+def override_address_config():
+    """Контекстный менеджер для временной подмены глобальной конфигурации адресов."""
+
+    original_core_config = address_config_module.address_config
+    original_service_config = (
+        dadata_client_module.address_config_module.address_config
+    )
+
+    new_config = AddressConfig()
+    address_config_module.address_config = new_config
+    dadata_client_module.address_config_module.address_config = new_config
+
+    try:
+        yield new_config
+    finally:
+        address_config_module.address_config = original_core_config
+        dadata_client_module.address_config_module.address_config = (
+            original_service_config
+        )
 
 
 class TestAddressConfig:
@@ -212,14 +237,15 @@ class TestDaDataClient:
         }
         mock_response.raise_for_status = MagicMock()
 
-        client = DaDataClient()
-        with patch.object(client.client, "post", new=AsyncMock(return_value=mock_response)):
-            result = await client.suggest_address("Москва", "RU", 10)
+        with override_address_config():
+            client = DaDataClient()
+            with patch.object(client.client, "post", new=AsyncMock(return_value=mock_response)):
+                result = await client.suggest_address("Москва", "RU", 10)
 
-            assert len(result) == 1
-            assert result[0].display == "г Москва, ул Ленина, д 1"
-            assert result[0].country == "RU"
-            assert result[0].postal_code == "123456"
+                assert len(result) == 1
+                assert result[0].display == "г Москва, ул Ленина, д 1"
+                assert result[0].country == "RU"
+                assert result[0].postal_code == "123456"
 
     async def test_suggest_address_validation_error(self, monkeypatch):
         """Тест ошибки валидации"""
@@ -227,28 +253,30 @@ class TestDaDataClient:
         monkeypatch.setenv("DADATA_SECRET", "test_secret")
         monkeypatch.setenv("ADDRESS_MIN_QUERY_LENGTH", "2")
 
-        client = DaDataClient()
+        with override_address_config():
+            client = DaDataClient()
 
-        with pytest.raises(ValueError, match="Минимальная длина запроса"):
-            await client.suggest_address("М", "RU", 10)
+            with pytest.raises(ValueError, match="Минимальная длина запроса"):
+                await client.suggest_address("М", "RU", 10)
 
-        with pytest.raises(ValueError, match="Лимит должен быть от 1 до 20"):
-            await client.suggest_address("Москва", "RU", 0)
+            with pytest.raises(ValueError, match="Лимит должен быть от 1 до 20"):
+                await client.suggest_address("Москва", "RU", 0)
 
-        with pytest.raises(ValueError, match="Лимит должен быть от 1 до 20"):
-            await client.suggest_address("Москва", "RU", 21)
+            with pytest.raises(ValueError, match="Лимит должен быть от 1 до 20"):
+                await client.suggest_address("Москва", "RU", 21)
 
     async def test_suggest_address_missing_credentials(self, monkeypatch):
         """Тест ошибки отсутствия ключей"""
         monkeypatch.delenv("DADATA_API_KEY", raising=False)
         monkeypatch.delenv("DADATA_SECRET", raising=False)
 
-        client = DaDataClient()
-        client.api_key = ""
-        client.secret = ""
+        with override_address_config():
+            client = DaDataClient()
+            client.api_key = ""
+            client.secret = ""
 
-        with pytest.raises(ValueError, match="DaData API ключи не настроены"):
-            await client.suggest_address("Москва", "RU", 10)
+            with pytest.raises(ValueError, match="DaData API ключи не настроены"):
+                await client.suggest_address("Москва", "RU", 10)
 
     async def test_suggest_address_retry_on_500(self, monkeypatch):
         """Тест ретрая при ошибке 500"""
@@ -256,27 +284,32 @@ class TestDaDataClient:
         monkeypatch.setenv("DADATA_SECRET", "test_secret")
         monkeypatch.setenv("DADATA_MAX_RETRIES", "2")
 
-        client = DaDataClient()
+        with override_address_config():
+            client = DaDataClient()
 
-        # Первый запрос возвращает 500, второй успешный
-        mock_response_500 = MagicMock()
-        mock_response_500.status_code = 500
-        mock_response_500.raise_for_status.side_effect = httpx.HTTPStatusError(
-            "Server Error", request=MagicMock(), response=mock_response_500
-        )
+            # Первый запрос возвращает 500, второй успешный
+            mock_response_500 = MagicMock()
+            mock_response_500.status_code = 500
+            mock_response_500.raise_for_status.side_effect = httpx.HTTPStatusError(
+                "Server Error", request=MagicMock(), response=mock_response_500
+            )
 
-        mock_response_200 = MagicMock()
-        mock_response_200.status_code = 200
-        mock_response_200.json.return_value = {"suggestions": []}
-        mock_response_200.raise_for_status = MagicMock()
+            mock_response_200 = MagicMock()
+            mock_response_200.status_code = 200
+            mock_response_200.json.return_value = {"suggestions": []}
+            mock_response_200.raise_for_status = MagicMock()
 
-        with patch.object(client.client, "post", new=AsyncMock(side_effect=[mock_response_500, mock_response_200])):
-            with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-                result = await client.suggest_address("Москва", "RU", 10)
+            with patch.object(
+                client.client,
+                "post",
+                new=AsyncMock(side_effect=[mock_response_500, mock_response_200]),
+            ):
+                with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
+                    result = await client.suggest_address("Москва", "RU", 10)
 
-                assert result == []
-                # Проверяем, что был ретрай
-                assert mock_sleep.call_count == 1
+                    assert result == []
+                    # Проверяем, что был ретрай
+                    assert mock_sleep.call_count == 1
 
 
 class TestAddressConfigEndpoint:
@@ -354,12 +387,7 @@ class TestAddressSuggestEndpoint:
         monkeypatch.setenv("DADATA_SECRET", "test_secret")
         monkeypatch.setenv("DADATA_BASE_URL", "https://suggestions.dadata.ru/suggestions/api/4_1/rs")
 
-        # Патчим глобальный объект конфигурации
-        from src.core import address_config
-        original_config = address_config.address_config
-        address_config.address_config = AddressConfig()
-
-        try:
+        with override_address_config():
             with patch("src.core.services.dadata_client.get_dadata_client") as mock_get_client:
                 mock_client = MagicMock()
                 mock_suggestion = AddressSuggestion(
@@ -384,43 +412,27 @@ class TestAddressSuggestEndpoint:
                 assert data[0]["display"] == "г Москва, ул Ленина, д 1"
                 assert data[0]["country"] == "RU"
                 assert data[0]["postal_code"] == "123456"
-        finally:
-            address_config.address_config = original_config
 
     def test_suggest_address_disabled(self, monkeypatch):
         """Тест отключённого автодополнения"""
         monkeypatch.setenv("ADDRESS_AUTOCOMPLETE_ENABLED", "false")
 
-        # Патчим глобальный объект конфигурации
-        from src.core import address_config
-        original_config = address_config.address_config
-        address_config.address_config = AddressConfig()
-
-        try:
+        with override_address_config():
             response = client.get("/api/v1/utils/address/suggest?q=Москва")
 
             assert response.status_code == 503
             assert "address_autocomplete_disabled" in response.json()["detail"]
-        finally:
-            address_config.address_config = original_config
 
     def test_suggest_address_query_too_short(self, monkeypatch):
         """Тест слишком короткого запроса"""
         monkeypatch.setenv("ADDRESS_AUTOCOMPLETE_ENABLED", "true")
         monkeypatch.setenv("ADDRESS_MIN_QUERY_LENGTH", "3")
 
-        # Патчим глобальный объект конфигурации
-        from src.core import address_config
-        original_config = address_config.address_config
-        address_config.address_config = AddressConfig()
-
-        try:
+        with override_address_config():
             response = client.get("/api/v1/utils/address/suggest?q=Мо")
 
             assert response.status_code == 400
             assert "query_too_short" in response.json()["detail"]
-        finally:
-            address_config.address_config = original_config
 
     def test_suggest_address_rate_limit(self, monkeypatch):
         """Тест rate limiting"""
@@ -429,17 +441,12 @@ class TestAddressSuggestEndpoint:
         monkeypatch.setenv("DADATA_API_KEY", "test_key")
         monkeypatch.setenv("DADATA_SECRET", "test_secret")
 
-        # Патчим глобальный объект конфигурации
-        from src.core import address_config
-        original_config = address_config.address_config
-        address_config.address_config = AddressConfig()
+        with override_address_config():
+            # Очищаем кэш rate limiters
+            from src.core.api.address import _address_rate_limiters
 
-        # Очищаем кэш rate limiters
-        from src.core.api.address import _address_rate_limiters
+            _address_rate_limiters.clear()
 
-        _address_rate_limiters.clear()
-
-        try:
             with patch("src.core.services.dadata_client.get_dadata_client") as mock_get_client:
                 mock_client = MagicMock()
                 mock_client.suggest_address = AsyncMock(return_value=[])
@@ -452,8 +459,6 @@ class TestAddressSuggestEndpoint:
                 # Второй запрос должен быть заблокирован (rate limit)
                 response2 = client.get("/api/v1/utils/address/suggest?q=Санкт")
                 assert response2.status_code == 429
-        finally:
-            address_config.address_config = original_config
 
     def test_suggest_address_rate_limit_headers(self, monkeypatch):
         """Тест заголовков rate limit"""
@@ -462,16 +467,11 @@ class TestAddressSuggestEndpoint:
         monkeypatch.setenv("DADATA_SECRET", "test_secret")
         monkeypatch.setenv("ADDRESS_MAX_QPS_PER_IP", "10.0")
 
-        # Патчим глобальный объект конфигурации
-        from src.core import address_config
-        original_config = address_config.address_config
-        address_config.address_config = AddressConfig()
+        with override_address_config():
+            from src.core.api.address import _address_rate_limiters
 
-        from src.core.api.address import _address_rate_limiters
+            _address_rate_limiters.clear()
 
-        _address_rate_limiters.clear()
-
-        try:
             with patch("src.core.services.dadata_client.get_dadata_client") as mock_get_client:
                 mock_client = MagicMock()
                 mock_client.suggest_address = AsyncMock(return_value=[])
@@ -483,8 +483,6 @@ class TestAddressSuggestEndpoint:
                 assert "RateLimit-Limit" in response.headers
                 assert "RateLimit-Remaining" in response.headers
                 assert "RateLimit-Reset" in response.headers
-        finally:
-            address_config.address_config = original_config
 
     def test_suggest_address_cache(self, monkeypatch):
         """Тест кэширования"""
@@ -492,16 +490,11 @@ class TestAddressSuggestEndpoint:
         monkeypatch.setenv("DADATA_API_KEY", "test_key")
         monkeypatch.setenv("DADATA_SECRET", "test_secret")
 
-        # Патчим глобальный объект конфигурации
-        from src.core import address_config
-        original_config = address_config.address_config
-        address_config.address_config = AddressConfig()
+        with override_address_config():
+            from src.core.api.address import _address_cache
 
-        from src.core.api.address import _address_cache
+            _address_cache.clear()
 
-        _address_cache.clear()
-
-        try:
             with patch("src.core.services.dadata_client.get_dadata_client") as mock_get_client:
                 mock_client = MagicMock()
                 mock_suggestion = AddressSuggestion(display="Москва", country="RU")
@@ -518,8 +511,6 @@ class TestAddressSuggestEndpoint:
                 assert response2.status_code == 200
                 # DaData не должен вызываться повторно (call_count остаётся 1)
                 assert mock_client.suggest_address.call_count == 1
-        finally:
-            address_config.address_config = original_config
 
     def test_suggest_address_validation(self, monkeypatch):
         """Тест валидации параметров"""
