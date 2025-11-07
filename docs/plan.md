@@ -11,3 +11,13 @@ step:
   produces: []
   acceptance: []
 ```
+
+```yaml
+step:
+  id: PLAN-CORE-096
+  title: Адресная книга пользователя — хранение и CRUD API
+  task_ref: PLAN-CORE-096
+  depends_on: []
+  produces: []
+  acceptance: []
+```

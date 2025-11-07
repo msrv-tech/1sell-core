@@ -25,7 +25,7 @@ def clean_database():
             md = MetaData()
             
             # Clean cart-related tables
-            tables_to_clean = ['cart_items', 'carts', 'idempotency_keys']
+            tables_to_clean = ['cart_items', 'carts', 'idempotency_keys', 'user_addresses']
             for table_name in tables_to_clean:
                 try:
                     table = Table(table_name, md, autoload_with=s.bind)

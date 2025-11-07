@@ -3,12 +3,14 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Header, Request, Response
-from pydantic import BaseModel, Field
-from sqlalchemy import MetaData, Table, insert, select
+from fastapi import APIRouter, HTTPException, Header, Request, Response  # type: ignore[import]
+from pydantic import BaseModel, Field  # type: ignore[import]
+from sqlalchemy import MetaData, Table, insert, select  # type: ignore[import]
 
 from ..db import session_scope
 from ..repositories.idempotency import IdempotencyRepository
+from ..repositories.user_addresses import UserAddressesRepository
+from ..mw.tenant import get_tenant_id
 
 
 class OrderItemIn(BaseModel):
@@ -26,6 +28,7 @@ class OrderIn(BaseModel):
     # Дополнительные поля для гостевых заказов
     guest_email: str | None = Field(None, max_length=255)
     guest_phone: str | None = Field(None, max_length=20)
+    shipping_address_id: int | None = Field(default=None, ge=1)
 
 
 class OrderOut(BaseModel):
@@ -36,6 +39,7 @@ class OrderOut(BaseModel):
     user_id: str | None
     guest_email: str | None
     guest_phone: str | None
+    shipping_address_id: int | None
     created_at: str
     items: List[Dict[str, Any]]
 
@@ -170,6 +174,7 @@ def create_order(
     order_id = payload.id or f"order-{uuid.uuid4().hex[:12]}"
 
     md = MetaData()
+    tenant_id = get_tenant_id()
     with session_scope() as s:
         # Проверяем idempotency, если передан ключ
         if x_idempotency_key:
@@ -209,6 +214,19 @@ def create_order(
 
         # Определяем user_id для заказа
         order_user_id = x_user_id if x_user_id else None
+        if payload.shipping_address_id is not None:
+            if not x_user_id:
+                raise HTTPException(status_code=400, detail="address_requires_user")
+            try:
+                user_id_int = int(x_user_id)
+            except ValueError as exc:  # pragma: no cover
+                raise HTTPException(status_code=400, detail="invalid_user_id") from exc
+
+            addresses = UserAddressesRepository(s)
+            address = addresses.get_for_user(payload.shipping_address_id, user_id_int, tenant_id)
+            if not address:
+                raise HTTPException(status_code=404, detail="address_not_found")
+            addresses.touch_last_used(payload.shipping_address_id, user_id_int, tenant_id)
 
         # Получаем текущее время для created_at
         from datetime import datetime, timezone
@@ -250,6 +268,7 @@ def create_order(
             user_id=order_user_id,
             guest_email=payload.guest_email,
             guest_phone=payload.guest_phone,
+            shipping_address_id=payload.shipping_address_id,
             created_at=current_time.isoformat(),
             items=validation_result["items"],
         )
