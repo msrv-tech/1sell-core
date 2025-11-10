@@ -5,6 +5,12 @@ import os
 import sys
 import pytest
 
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+
+from src.core.db import session_scope
+
 os.environ.setdefault("ACCESS_TTL_SECONDS", "900")
 os.environ.setdefault("REFRESH_TTL_SECONDS", "2592000")
 os.environ.setdefault("ENV", "test")
@@ -78,6 +84,19 @@ def setup_test_database():
     This runs once per test session.
     """
     global _seed_executed
+
+    # Ensure migrations are applied for each test session
+    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    try:
+        cfg = Config(os.path.join(project_root, "alembic.ini"))
+        cfg.set_main_option("script_location", os.path.join(project_root, "alembic"))
+        cfg.set_main_option("prepend_sys_path", project_root)
+        command.upgrade(cfg, "head")
+    except Exception as exc:
+        print(f"⚠️  Warning: alembic upgrade failed: {exc}")
+        _ensure_payment_schema()
+    else:
+        _ensure_payment_schema()
     
     # Only run if RUN_DB_TESTS is set
     if os.getenv("RUN_DB_TESTS") != "1":
@@ -107,6 +126,46 @@ def setup_test_database():
         # Don't fail - data might already exist from CI seed step
     
     yield
+# Helper to ensure new payment tables/columns exist in test DB
+def _ensure_payment_schema() -> None:
+    ddl_statements = [
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'RUB'",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider VARCHAR(64) NOT NULL DEFAULT 'dev'",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider_intent_id VARCHAR(128)",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS client_secret VARCHAR(256)",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS provider_payload JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS next_action JSONB",
+        "ALTER TABLE payments ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP",
+        """
+        CREATE TABLE IF NOT EXISTS payment_events (
+            id BIGSERIAL PRIMARY KEY,
+            payment_id TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+            event_type VARCHAR(64) NOT NULL,
+            provider_event_id VARCHAR(128),
+            payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS payment_refunds (
+            id TEXT PRIMARY KEY,
+            payment_id TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+            amount NUMERIC(12,2) NOT NULL,
+            currency VARCHAR(3) NOT NULL DEFAULT 'RUB',
+            status VARCHAR(32) NOT NULL,
+            provider_refund_id VARCHAR(128),
+            payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+    ]
+
+    with session_scope() as s:
+        for stmt in ddl_statements:
+            s.execute(text(stmt))
+        s.commit()
     
     # Cleanup after tests (optional)
     # We don't clean up because other tests might need the data

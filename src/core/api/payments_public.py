@@ -71,8 +71,10 @@ def get_payment_status(payment_id: str) -> PaymentStatusResponse:
             else row["created_at"].isoformat(),
             failure_reason=row.get("failure_reason"),
             external_transaction_id=row.get("external_transaction_id"),
+             currency=row.get("currency"),
+             provider=row.get("provider"),
             payment_url=f"/payments/{payment_id}/pay"
-            if row["status"] == "pending"
+            if row["status"] in {"pending", "requires_action"}
             else None,
         )
 
@@ -126,7 +128,7 @@ def get_order_payment_info(order_id: str) -> OrderPaymentInfo:
                 if payment_row["amount"]
                 else None,
                 payment_url=f"/payments/{payment_row['id']}/pay"
-                if payment_row["status"] == "pending"
+                if payment_row["status"] in {"pending", "requires_action"}
                 else None,
             )
         else:
@@ -187,6 +189,8 @@ def list_payments(
                     else row["created_at"].isoformat(),
                     "failure_reason": row.get("failure_reason"),
                     "external_transaction_id": row.get("external_transaction_id"),
+                    "currency": row.get("currency"),
+                    "provider": row.get("provider"),
                 }
             )
 

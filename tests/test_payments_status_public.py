@@ -17,7 +17,21 @@ def test_get_payment_status_public():
         s.execute(t_payments.delete().where(t_payments.c.id == "pm-ps1"))
         s.execute(t_orders.delete().where(t_orders.c.id == "ord-ps1"))
         s.execute(insert(t_orders).values(id="ord-ps1", status="new"))
-        s.execute(insert(t_payments).values(id="pm-ps1", order_id="ord-ps1", status="pending", amount=123.45))
+        s.execute(
+            insert(t_payments).values(
+                {
+                    "id": "pm-ps1",
+                    "order_id": "ord-ps1",
+                    "status": "pending",
+                    "amount": 123.45,
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
+            )
+        )
 
     r = client.get("/api/v1/payments/pm-ps1/status")
     assert r.status_code == 200

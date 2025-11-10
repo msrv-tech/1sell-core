@@ -115,16 +115,16 @@ def create_app() -> FastAPI:
         app.include_router(metrics_push_router)
         from .api.webhooks import router as webhooks_router  # type: ignore
         app.include_router(webhooks_router)
-        from .api.payments_emulator import router as payments_router  # type: ignore
-        app.include_router(payments_router)
         from .api.payments_public import router as payments_public_router  # type: ignore
         app.include_router(payments_public_router, prefix="/api/v1")
+        from .api.payments import router as payments_router  # type: ignore
+        app.include_router(payments_router, prefix="/api/v1")
         from .api.guest_orders import router as guest_orders_router  # type: ignore
         app.include_router(guest_orders_router, prefix="/api/v1")
         from .api.dev_tools import router as dev_router  # type: ignore
         app.include_router(dev_router)
     except Exception as e:
-        _handle_import_error("internal/payments/dev", e)
+        _handle_import_error("payments", e)
 
     # Админка
     try:

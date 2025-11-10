@@ -29,12 +29,19 @@ def test_payment_status_public():
         s.execute(
             pg_insert(t_payments)
             .values(
-                id=payment_id,
-                order_id=order_id,
-                status="pending",
-                amount=300.0,
-                payment_method="card",
-                description="Public API test",
+                {
+                    "id": payment_id,
+                    "order_id": order_id,
+                    "status": "pending",
+                    "amount": 300.0,
+                    "payment_method": "card",
+                    "description": "Public API test",
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
             )
             .on_conflict_do_nothing(index_elements=[t_payments.c.id])
         )
@@ -83,7 +90,19 @@ def test_order_payment_info():
         )
         s.execute(
             pg_insert(t_payments)
-            .values(id=payment_id, order_id=order_id, status="pending", amount=250.0)
+            .values(
+                {
+                    "id": payment_id,
+                    "order_id": order_id,
+                    "status": "pending",
+                    "amount": 250.0,
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
+            )
             .on_conflict_do_nothing(index_elements=[t_payments.c.id])
         )
         s.commit()
@@ -155,12 +174,36 @@ def test_list_payments():
         )
         s.execute(
             pg_insert(t_payments)
-            .values(id=payment_id1, order_id=order_id, status="pending", amount=400.0)
+            .values(
+                {
+                    "id": payment_id1,
+                    "order_id": order_id,
+                    "status": "pending",
+                    "amount": 400.0,
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
+            )
             .on_conflict_do_nothing(index_elements=[t_payments.c.id])
         )
         s.execute(
             pg_insert(t_payments)
-            .values(id=payment_id2, order_id=order_id, status="paid", amount=400.0)
+            .values(
+                {
+                    "id": payment_id2,
+                    "order_id": order_id,
+                    "status": "succeeded",
+                    "amount": 400.0,
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
+            )
             .on_conflict_do_nothing(index_elements=[t_payments.c.id])
         )
         s.commit()
@@ -212,7 +255,19 @@ def test_payment_status_paid_no_url():
         )
         s.execute(
             pg_insert(t_payments)
-            .values(id=payment_id, order_id=order_id, status="paid", amount=500.0)
+            .values(
+                {
+                    "id": payment_id,
+                    "order_id": order_id,
+                    "status": "succeeded",
+                    "amount": 500.0,
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
+            )
             .on_conflict_do_nothing(index_elements=[t_payments.c.id])
         )
         s.commit()
@@ -222,5 +277,5 @@ def test_payment_status_paid_no_url():
 
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] == "paid"
+    assert data["status"] == "succeeded"
     assert data["payment_url"] is None

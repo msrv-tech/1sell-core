@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from decimal import Decimal
+from typing import Any, Optional
 
 from sqlalchemy import MetaData, Table, select, insert, delete
 from sqlalchemy.orm import Session
@@ -20,7 +21,9 @@ class IdempotencyRepository:
     def _hash_request(self, request_data: dict) -> str:
         """Хэширует данные запроса для проверки идентичности"""
         # Сортируем ключи для консистентности
-        sorted_data = json.dumps(request_data, sort_keys=True)
+        sorted_data = json.dumps(
+            request_data, sort_keys=True, default=_json_default
+        )
         return hashlib.sha256(sorted_data.encode("utf-8")).hexdigest()
 
     def create(
@@ -43,7 +46,9 @@ class IdempotencyRepository:
                 endpoint=endpoint,
                 user_id=user_id,
                 request_hash=request_hash,
-                response_data=json.dumps(response_data),
+                response_data=json.dumps(
+                    _sanitize_json(response_data), default=_json_default
+                ),
                 status_code=status_code,
                 expires_at=expires_at,
             )
@@ -89,3 +94,21 @@ class IdempotencyRepository:
             )
         )
         return result.rowcount
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    raise TypeError(f"Type {type(value)!r} is not JSON serializable")
+
+
+def _sanitize_json(data: Any) -> Any:
+    if isinstance(data, dict):
+        return {k: _sanitize_json(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_sanitize_json(v) for v in data]
+    if isinstance(data, datetime):
+        return data.isoformat()
+    if isinstance(data, Decimal):
+        return float(data)
+    return data

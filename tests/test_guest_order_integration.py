@@ -70,21 +70,18 @@ def test_full_guest_order_flow():
     assert order_data["guest_email"] == "flow@example.com"
     assert order_data["guest_phone"] == "+1234567890"
     
-    # 3. Создаём платёж для заказа
+    # 3. Создаём платёжный intent через прокси
     payment_response = client.post(
-        "/internal/payments_emulator/create",
-        json={
-            "order_id": order_id,
-            "amount": 1000.0,
-            "payment_method": "card",
-            "description": "Flow test payment"
-        }
+        "/api/v1/payments/intents",
+        json={"order_id": order_id, "amount": 1000.0, "currency": "RUB"},
+        headers={"Idempotency-Key": f"intent-{uuid.uuid4().hex}"},
     )
     
-    assert payment_response.status_code == 200
+    assert payment_response.status_code == 201
     payment_data = payment_response.json()
-    payment_id = payment_data["payment_id"]
-    assert payment_data["status"] == "pending"
+    payment_id = payment_data["id"]
+    provider_intent_id = payment_data.get("provider_intent_id")
+    assert payment_data["status"] in {"pending", "requires_action"}
     assert payment_data["amount"] == 1000.0
     
     # 4. Проверяем информацию о платеже через публичный API
@@ -92,7 +89,7 @@ def test_full_guest_order_flow():
     
     assert payment_status_response.status_code == 200
     payment_status_data = payment_status_response.json()
-    assert payment_status_data["status"] == "pending"
+    assert payment_status_data["status"] in {"pending", "requires_action"}
     assert payment_status_data["payment_url"] == f"/payments/{payment_id}/pay"
     
     # 5. Проверяем информацию о платеже заказа
@@ -101,17 +98,19 @@ def test_full_guest_order_flow():
     assert order_payment_response.status_code == 200
     order_payment_data = order_payment_response.json()
     assert order_payment_data["payment_id"] == payment_id
-    assert order_payment_data["payment_status"] == "pending"
+    assert order_payment_data["payment_status"] in {"pending", "requires_action"}
     assert order_payment_data["payment_url"] == f"/payments/{payment_id}/pay"
     
     # 6. Симулируем успешную оплату
     callback_response = client.post(
-        "/internal/payments_emulator/callback",
+        "/api/v1/payments/webhook/dev",
         json={
             "payment_id": payment_id,
-            "status": "paid",
-            "external_transaction_id": f"flow_txn_{uuid.uuid4().hex[:8]}"
-        }
+            "provider_intent_id": provider_intent_id,
+            "status": "succeeded",
+            "event_type": "payment.updated",
+            "event_id": f"evt_{uuid.uuid4().hex[:8]}",
+        },
     )
     
     assert callback_response.status_code == 200
@@ -120,7 +119,7 @@ def test_full_guest_order_flow():
     updated_payment_status = client.get(f"/api/v1/payments/{payment_id}/status")
     assert updated_payment_status.status_code == 200
     updated_data = updated_payment_status.json()
-    assert updated_data["status"] == "paid"
+    assert updated_data["status"] == "succeeded"
     assert updated_data["payment_url"] is None  # Для оплаченного платежа URL не нужен
     
     # 8. Создаём magic-link для гостевого заказа
@@ -147,7 +146,7 @@ def test_full_guest_order_flow():
     assert guest_order_data["order_id"] == order_id
     assert guest_order_data["status"] == "paid"  # Заказ должен быть оплачен
     assert guest_order_data["total"] == 1000.0
-    assert guest_order_data["payment_status"] == "paid"
+    assert guest_order_data["payment_status"] == "succeeded"
     assert guest_order_data["payment_url"] is None  # Платеж уже оплачен
     assert len(guest_order_data["items"]) == 1
     assert guest_order_data["items"][0]["offer_id"] == "flow-offer"
@@ -220,26 +219,29 @@ def test_guest_order_flow_with_failed_payment():
     
     assert order_response.status_code == 201
     
-    # Создаём платёж
+    # Создаём платёжный intent
     payment_response = client.post(
-        "/internal/payments_emulator/create",
-        json={
-            "order_id": order_id,
-            "amount": 300.0
-        }
+        "/api/v1/payments/intents",
+        json={"order_id": order_id, "amount": 300.0, "currency": "RUB"},
+        headers={"Idempotency-Key": f"intent-{uuid.uuid4().hex}"},
     )
     
-    assert payment_response.status_code == 200
-    payment_id = payment_response.json()["payment_id"]
+    assert payment_response.status_code == 201
+    payment_payload = payment_response.json()
+    payment_id = payment_payload["id"]
+    provider_intent_id = payment_payload.get("provider_intent_id")
     
-    # Симулируем неудачную оплату
+    # Симулируем неудачную оплату через вебхук
     callback_response = client.post(
-        "/internal/payments_emulator/callback",
+        "/api/v1/payments/webhook/dev",
         json={
             "payment_id": payment_id,
+            "provider_intent_id": provider_intent_id,
             "status": "failed",
-            "failure_reason": "Insufficient funds"
-        }
+            "failure_reason": "Insufficient funds",
+            "event_type": "payment.updated",
+            "event_id": f"evt_{uuid.uuid4().hex[:8]}",
+        },
     )
     
     assert callback_response.status_code == 200

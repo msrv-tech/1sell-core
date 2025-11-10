@@ -173,7 +173,19 @@ def test_get_guest_order_info():
         )
         s.execute(
             pg_insert(t_payments)
-            .values(id=payment_id, order_id=order_id, status="pending", amount=200.0)
+            .values(
+                {
+                    "id": payment_id,
+                    "order_id": order_id,
+                    "status": "pending",
+                    "amount": 200.0,
+                    "currency": "RUB",
+                    "provider": "dev",
+                    "metadata": {},
+                    "provider_payload": {},
+                    "next_action": None,
+                }
+            )
             .on_conflict_do_nothing(index_elements=[t_payments.c.id])
         )
         s.commit()

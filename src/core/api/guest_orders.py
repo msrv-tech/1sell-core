@@ -295,7 +295,7 @@ def get_guest_order_info(
         payment_url = None
         if payment_row:
             payment_status = payment_row["status"]
-            if payment_status == "pending":
+            if payment_status in {"pending", "requires_action"}:
                 payment_url = f"/payments/{payment_row['id']}/pay"
 
         # Отмечаем токен как использованный (опционально, можно оставить для повторного использования)

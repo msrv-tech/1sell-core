@@ -4,19 +4,9 @@
 
 ```yaml
 step:
-  id: PLAN-CORE-095
-  title: Address autocomplete (DaData) — конфиг и прокси эндпоинт
-  task_ref: PLAN-CORE-095
-  depends_on: []
-  produces: []
-  acceptance: []
-```
-
-```yaml
-step:
-  id: PLAN-CORE-096
-  title: Адресная книга пользователя — хранение и CRUD API
-  task_ref: PLAN-CORE-096
+  id: PLAN-CORE-097
+  title: Платёжный прокси‑шлюз (CORE): API, БД, вебхуки, интерфейс коннекторов
+  task_ref: PLAN-CORE-097
   depends_on: []
   produces: []
   acceptance: []
