@@ -44,6 +44,13 @@ def setup_json_logging(handler: Optional[logging.Handler] = None) -> logging.Log
         handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JSONFormatter())
     logger.addHandler(handler)
+
+    # Гарантируем, что прикладные логгеры передают события наверх
+    for name in ("app.http", "app.slow"):
+        app_logger = logging.getLogger(name)
+        app_logger.setLevel(logging.INFO)
+        app_logger.propagate = True
+        # не навешиваем отдельных хендлеров — достаточно корневого
     return logger
 
 
