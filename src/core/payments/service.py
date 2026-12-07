@@ -256,6 +256,14 @@ class PaymentService:
             raise ValueError("payment_not_found")
         return self._build_intent_model(row)
 
+    def cancel_unpaid_storefront_order(self, order_id: str, stock: AgentStockRepository) -> None:
+        self.session.execute(
+            update(self._orders)
+            .where(self._orders.c.id == order_id, self._orders.c.tenant_id == stock.tenant_id)
+            .values(status="cancelled", updated_at=datetime.now(timezone.utc))
+        )
+        stock.settle(order_id, "released")
+
     def cancel_intent(
         self, payment_id: str, *, stock_state: str | None = None,
     ) -> PaymentIntentSchema:

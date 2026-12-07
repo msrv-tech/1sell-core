@@ -24,6 +24,32 @@ def create_order(client, headers, offer):
     return result, f"{ORDERS}/{result.json()['id']}/checkout/payment"
 
 
+def test_buyer_cancels_only_own_unpaid_web_order(storefront, monkeypatch):
+    client, shop, offer, host, foreign, _, buyer_token = storefront
+    buyer = {**host, "Authorization": f"Bearer {buyer_token}"}
+    other = {**host, "Authorization": f"Bearer {buyer_token.replace('buyer-123-', 'buyer-456-')}"}
+    created, payment_url = create_order(client, buyer, offer)
+    order_id = created.json()["id"]
+    cancel_url = f"{ORDERS}/{order_id}/cancel"
+
+    assert client.post(cancel_url, headers=host).status_code == 401
+    assert client.post(cancel_url, headers=other).status_code == 404
+    assert client.post(cancel_url, headers={**buyer, **foreign}).status_code == 404
+
+    for _ in range(2):
+        response = client.post(cancel_url, headers=buyer)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"id": order_id, "status": "cancelled"}
+    assert tuple(state(order_id)) == ("released", 1, 1, shop)
+    assert client.get(f"{ORDERS}/{order_id}", headers=buyer).json()["status"] == "cancelled"
+    assert client.post(payment_url, headers=buyer).json()["payment_status"] == "cancelled"
+
+    monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", json.dumps({shop: {"provider": "dev"}}))
+    second, payment_url = create_order(client, buyer, offer)
+    assert client.post(payment_url, headers=buyer).json()["payment_status"] == "requires_action"
+    assert client.post(f"{ORDERS}/{second.json()['id']}/cancel", headers=buyer).status_code == 409
+
+
 def test_only_order_owner_can_start_and_read(storefront, monkeypatch):
     client, shop, offer, host, foreign, integration, buyer_token = storefront
     monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", json.dumps({shop: {"provider": "dev"}}))

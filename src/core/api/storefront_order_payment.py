@@ -5,7 +5,7 @@ from hmac import compare_digest
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Request, Response
 from pydantic import BaseModel
 
 from ..db import session_scope
@@ -181,3 +181,23 @@ def start_order_payment(order_id: str, request: Request, credentials: BuyerBeare
 def get_order_payment(order_id: str, request: Request, credentials: BuyerBearer, guest_session: GuestSession = None):
     """Read and reconcile a known payment after returning from the provider."""
     return _payment(order_id, request, credentials, guest_session, start=False)
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_unpaid_order(order_id: str, request: Request, response: Response, credentials: BuyerBearer):
+    """Cancel the buyer's unpaid storefront order and release its stock."""
+    if integration_access_mode() != "saas":
+        fail(404, "order_not_found", "Order not found")
+    with session_scope() as session:
+        service = PaymentService(session)
+        stock = AgentStockRepository(session, get_tenant_id())
+        order, hold = _owned_order(service, stock, order_id, request, credentials, None, lock=True)
+        if order["status"] != "cancelled":
+            if (
+                order["status"] != "new" or hold.state != "held"
+                or hold.dispatch_started or service.repo.latest_id_for_order(order_id) is not None
+            ):
+                fail(409, "order_cannot_be_cancelled", "Only unpaid orders can be cancelled")
+            service.cancel_unpaid_storefront_order(order_id, stock)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"id": order_id, "status": "cancelled"}

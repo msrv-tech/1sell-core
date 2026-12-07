@@ -95,7 +95,7 @@ def get_media_file(
     import mimetypes
     content_type, _ = mimetypes.guess_type(str(full_path))
     if not content_type:
-        content_type = "application/octet-stream"
+        content_type = "image/webp" if full_path.suffix.lower() == ".webp" else "application/octet-stream"
     
     return FileResponse(
         path=str(full_path),

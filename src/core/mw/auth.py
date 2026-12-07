@@ -40,12 +40,15 @@ def _required_role_for_path(method: str, path: str) -> str:
 
 
 def is_buyer_order_request(request: Request) -> bool:
+    path = request.url.path.removesuffix("/")
+    prefix = "/api/v1/orders/"
+    if request.method == "POST" and path.startswith(prefix):
+        order_id, _, operation = path.removeprefix(prefix).partition("/")
+        return bool(order_id) and operation == "cancel"
     if request.method != "GET":
         return False
-    path = request.url.path.removesuffix("/")
     if path == "/api/v1/account/orders":
         return True
-    prefix = "/api/v1/orders/"
     order_id = path.removeprefix(prefix)
     return (
         path.startswith(prefix)
