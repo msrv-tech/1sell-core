@@ -1,6 +1,7 @@
 from pathlib import Path
 import textwrap
 import subprocess
+import sys
 
 
 def write(tmp: Path, name: str, content: str) -> Path:
@@ -34,7 +35,7 @@ def test_oas_changelog_basic(tmp_path: Path):
         """,
     )
     out = subprocess.check_output([
-        "python",
+        sys.executable,
         str(Path("scripts/oas_changelog.py")),
         str(prev),
         str(curr),

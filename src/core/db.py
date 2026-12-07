@@ -21,7 +21,12 @@ def build_database_url() -> URL:
     )
 
 
-_engine = create_engine(build_database_url(), pool_pre_ping=True, future=True)
+_engine = create_engine(
+    build_database_url(),
+    connect_args={"options": "-c timezone=UTC"},
+    pool_pre_ping=True,
+    future=True,
+)
 _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False, future=True)
 
 
