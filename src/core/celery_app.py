@@ -19,6 +19,7 @@ celery_app = Celery(
         "src.core.tasks.exports",
         "src.core.tasks.media",
         "src.core.tasks.email",
+        "src.core.tasks.hosting",
     ]
 )
 
@@ -39,6 +40,10 @@ celery_app.conf.update(
 
 # Beat schedule for periodic tasks
 celery_app.conf.beat_schedule = {
+    "hosting-notifications": {
+        "task": "src.core.tasks.hosting.collect_hosting_notifications",
+        "schedule": crontab(minute="*/15"),
+    },
     "cleanup-old-carts": {
         "task": "src.core.tasks.cleanup.cleanup_old_carts",
         "schedule": crontab(hour="2", minute="0"),  # Daily at 2:00 AM

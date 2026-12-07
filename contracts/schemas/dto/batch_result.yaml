@@ -1,0 +1,17 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: BatchResult
+description: "Результат пакетной операции (сколько записей прошло/упало и ошибки)"
+type: object
+properties:
+  succeeded: { type: integer, minimum: 0, description: "Количество успешных записей" }
+  failed: { type: integer, minimum: 0, description: "Количество ошибочных записей" }
+  errors:
+    type: array
+    items:
+      type: object
+      properties:
+        index: { type: integer, minimum: 0, description: "Индекс записи во входном массиве" }
+        code: { type: string, description: "Код ошибки" }
+        message: { type: string, description: "Описание ошибки" }
+        details: { type: object, additionalProperties: true, description: "Произвольные детали" }
+required: [succeeded, failed]

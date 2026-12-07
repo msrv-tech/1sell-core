@@ -1,0 +1,14 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Stock
+type: object
+properties:
+  warehouse_id: { type: string, description: "Идентификатор склада" }
+  offer_id: { type: string, description: "ID офера" }
+  qty: { type: number, description: "Остаток" }
+  updated_at: { type: string, format: date-time, description: "Дата обновления" }
+required: [warehouse_id, offer_id, qty]
+example:
+  warehouse_id: wh-1
+  offer_id: o-100-s
+  qty: 42
+  updated_at: 2025-10-18T12:00:00Z

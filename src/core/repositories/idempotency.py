@@ -6,16 +6,17 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
-from sqlalchemy import MetaData, Table, select, insert, delete
+from sqlalchemy import MetaData, Table, select, insert, delete, func
 from sqlalchemy.orm import Session
 
 
 class IdempotencyRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
+        self._tenant = func.current_setting("app.tenant_id", True)
         md = MetaData()
         self._idempotency_keys = Table(
-            "idempotency_keys", md, autoload_with=session.bind
+            "idempotency_keys", md, autoload_with=session.connection()
         )
 
     def _hash_request(self, request_data: dict) -> str:
@@ -42,6 +43,7 @@ class IdempotencyRepository:
 
         res = self.session.execute(
             insert(self._idempotency_keys).values(
+                tenant_id=self._tenant,
                 key=key,
                 endpoint=endpoint,
                 user_id=user_id,
@@ -65,6 +67,7 @@ class IdempotencyRepository:
         row = (
             self.session.execute(
                 select(self._idempotency_keys).where(
+                    self._idempotency_keys.c.tenant_id == self._tenant,
                     self._idempotency_keys.c.key == key,
                     self._idempotency_keys.c.endpoint == endpoint,
                     self._idempotency_keys.c.user_id == user_id,
@@ -90,6 +93,7 @@ class IdempotencyRepository:
         now = datetime.now(timezone.utc)
         result = self.session.execute(
             delete(self._idempotency_keys).where(
+                self._idempotency_keys.c.tenant_id == self._tenant,
                 self._idempotency_keys.c.expires_at <= now
             )
         )

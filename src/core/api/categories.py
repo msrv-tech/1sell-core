@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import MetaData, Table, select, func
 
 from ..db import session_scope
+from ..mw.tenant import get_tenant_id
 from ..models.categories import (
     CategoryPublic, 
     CategoryTreeResponse,
@@ -52,7 +53,7 @@ def get_category_tree(
             if with_product_count:
                 product_count_stmt = (
                     select(func.count(t_products.c.id))
-                    .where(t_products.c.category_id == category_id)
+                    .where(t_products.c.category_id == category_id, t_products.c.tenant_id == get_tenant_id())
                 )
                 product_count = s.execute(product_count_stmt).scalar() or 0
                 category_data["product_count"] = product_count
@@ -165,7 +166,7 @@ def get_category_stats(category_id: str) -> CategoryStats:
         # Количество товаров в категории
         product_count_stmt = (
             select(func.count(t_products.c.id))
-            .where(t_products.c.category_id == category_id)
+            .where(t_products.c.category_id == category_id, t_products.c.tenant_id == get_tenant_id())
         )
         product_count = s.execute(product_count_stmt).scalar() or 0
         
@@ -193,7 +194,7 @@ def get_category_stats(category_id: str) -> CategoryStats:
         
         total_products_stmt = (
             select(func.count(t_products.c.id))
-            .where(t_products.c.category_id.in_(all_category_ids))
+            .where(t_products.c.category_id.in_(all_category_ids), t_products.c.tenant_id == get_tenant_id())
         )
         total_products = s.execute(total_products_stmt).scalar() or 0
         

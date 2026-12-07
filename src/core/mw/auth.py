@@ -2,9 +2,20 @@ from __future__ import annotations
 
 import os
 
+from starlette.concurrency import run_in_threadpool
+
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+
+from ..admin import OPERATOR_PATHS
+from ..db import session_scope
+from ..repositories.api_keys import ApiKeysRepository
+from .tenant import integration_access_mode, is_storefront_checkout, is_storefront_payment
+
+
+SELLER_PREFIX = "/api/v1/seller"
+BILLING_PREFIX = "/internal/v1/billing"
 
 
 def _load_keys() -> dict[str, str]:
@@ -28,25 +39,45 @@ def _required_role_for_path(method: str, path: str) -> str:
     return "read" if method.upper() == "GET" else "write"
 
 
-class AuthMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app) -> None:
-        super().__init__(app)
-        self.keys = _load_keys()
+def is_buyer_order_request(request: Request) -> bool:
+    if request.method != "GET":
+        return False
+    path = request.url.path.removesuffix("/")
+    if path == "/api/v1/account/orders":
+        return True
+    prefix = "/api/v1/orders/"
+    order_id = path.removeprefix(prefix)
+    return (
+        path.startswith(prefix)
+        and bool(order_id)
+        and "/" not in order_id
+        and order_id not in {"export", "export:enqueue", "statuses:batch"}
+    )
 
+
+def _active_binding(token: str) -> tuple[str, str] | None:
+    with session_scope(tenant_id="") as session:
+        return ApiKeysRepository.active_binding(session, token)
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        # перечитываем ключи на каждый запрос в dev, чтобы тесты могли менять переменную окружения
-        self.keys = _load_keys()
-        # если ключи не настроены — пропускаем (dev/тестовый режим)
-        if not self.keys:
+        mode = integration_access_mode()
+        keys = _load_keys() if mode == "on-prem" else {}
+        if mode == "on-prem" and not keys:
             return await call_next(request)
 
         path = request.url.path
-        # публичные/health и внутренние эндпоинты доступны без API-ключа
         if (
-            path in ("/healthz", "/readyz", "/metrics", "/docs", "/redoc", "/openapi.json", "/favicon.ico")
+            path.rstrip("/") in ("/healthz", "/readyz", "/metrics", "/docs", "/redoc", "/openapi.json", "/favicon.ico")
+            or path.rstrip("/") in OPERATOR_PATHS
             or path.startswith("/docs/")
             or path.startswith("/api/v1/catalog/")
-            or path.startswith("/api/v1/auth/")
+            or (mode == "saas" and path.startswith(("/media/", "/api/v1/account/addresses")))
+            or path.startswith(("/api/v1/auth/", SELLER_PREFIX + "/"))
+            or path.startswith("/api/v1/agent-checkout/")
+            or is_buyer_order_request(request)
+            or (mode == "saas" and is_storefront_payment(request))
             or path.startswith("/api/v1/cart")
             or path.startswith("/api/v1/meta/")
             or path.startswith("/api/v1/utils/address/")
@@ -56,14 +87,25 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         required = _required_role_for_path(request.method, path)
         auth = request.headers.get("Authorization", "")
+        checkout = mode == "saas" and is_storefront_checkout(request)
+        if checkout and not auth:
+            return await call_next(request)
         if not auth.startswith("Bearer "):
             return JSONResponse(status_code=401, content={"error": {"code": "unauthorized", "message": "missing_bearer"}})
         token = auth[7:]
-        role = self.keys.get(token)
+        binding = None
+        if mode == "saas":
+            binding = await run_in_threadpool(_active_binding, token)
+            if checkout and binding is None:
+                return await call_next(request)
+            role = binding[1] if binding else None
+        else:
+            role = keys.get(token)
         if not role:
             return JSONResponse(status_code=401, content={"error": {"code": "unauthorized", "message": "invalid_token"}})
-        if required == "write" and role not in ("write", "readwrite"):
+        if (mode == "saas" or required == "write") and role not in (required, "readwrite"):
             return JSONResponse(status_code=403, content={"error": {"code": "forbidden", "message": "insufficient_role"}})
+        request.state.integration_authorized = True
+        if binding:
+            request.state.integration_tenant_id = binding[0]
         return await call_next(request)
-
-

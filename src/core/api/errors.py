@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -12,17 +13,22 @@ from starlette.status import (
     HTTP_500_INTERNAL_SERVER_ERROR,
 )
 
-from ..logging import get_trace_id
+from ..logging import get_trace_id, request_path_template
 
 
 def _error_response(
-    status_code: int, code: str, message: str, details: Dict[str, Any] | None = None
+    status_code: int,
+    code: str,
+    message: str,
+    details: Dict[str, Any] | None = None,
+    *,
+    trace_id: str | None = None,
 ) -> JSONResponse:
     payload: Dict[str, Any] = {
         "error": {
             "code": code,
             "message": message,
-            "trace_id": get_trace_id(),
+            "trace_id": get_trace_id() if trace_id is None else trace_id,
         }
     }
     if details is not None:
@@ -39,7 +45,7 @@ def register_error_handlers(app: FastAPI) -> None:
             "http_error",
             extra={
                 "trace_id": get_trace_id(),
-                "path": request.url.path,
+                "path": request_path_template(request),
                 "method": request.method,
                 "status": exc.status_code,
             },
@@ -54,9 +60,12 @@ def register_error_handlers(app: FastAPI) -> None:
             )
         else:
             message = str(exc.detail)
-            return _error_response(
+            response = _error_response(
                 status_code=exc.status_code, code="http_error", message=message
             )
+            if getattr(request.state, "operator_panel", False) and exc.headers:
+                response.headers.update(exc.headers)
+            return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_exc_handler(request: Request, exc: RequestValidationError):  # type: ignore[override]
@@ -64,32 +73,34 @@ def register_error_handlers(app: FastAPI) -> None:
             "validation_error",
             extra={
                 "trace_id": get_trace_id(),
-                "path": request.url.path,
+                "path": request_path_template(request),
                 "method": request.method,
                 "status": HTTP_422_UNPROCESSABLE_ENTITY,
             },
         )
         trace_id = get_trace_id()
+        errors = jsonable_encoder(exc.errors())
         return JSONResponse(
             status_code=HTTP_422_UNPROCESSABLE_ENTITY,
             content={
-                "detail": exc.errors(),
+                "detail": errors,
                 "error": {
                     "code": "validation_error",
                     "message": "Request validation failed",
                     "trace_id": trace_id,
-                    "details": {"errors": exc.errors()},
+                    "details": {"errors": errors},
                 },
             },
         )
 
     @app.exception_handler(Exception)
     async def unhandled_exc_handler(request: Request, exc: Exception):  # type: ignore[override]
-        logger.exception(
+        trace_id = getattr(request.state, "trace_id", get_trace_id())
+        logger.error(
             "internal_error",
             extra={
-                "trace_id": get_trace_id(),
-                "path": request.url.path,
+                "trace_id": trace_id,
+                "path": request_path_template(request),
                 "method": request.method,
                 "status": HTTP_500_INTERNAL_SERVER_ERROR,
             },
@@ -98,4 +109,5 @@ def register_error_handlers(app: FastAPI) -> None:
             HTTP_500_INTERNAL_SERVER_ERROR,
             code="internal_error",
             message="Internal Server Error",
+            trace_id=trace_id,
         )

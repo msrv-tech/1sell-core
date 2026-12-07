@@ -1,14 +1,18 @@
 """
 Pytest configuration and fixtures
 """
+import logging
 import os
 import sys
+from uuid import uuid4
+
 import pytest
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import event, text
 
+from src.core import db
 from src.core.db import session_scope
 
 os.environ.setdefault("ACCESS_TTL_SECONDS", "900")
@@ -27,6 +31,48 @@ os.environ.setdefault("MAIL_FROM", "")
 pytest_plugins = ("pytest_asyncio",)
 
 
+@pytest.fixture
+def preserve_logging():
+    names = ("", "app.http", "app.slow", "httpx", "uvicorn.access")
+    loggers = [logging.getLogger(name) for name in names]
+    settings = [
+        (logger.handlers[:], logger.level, logger.propagate, logger.disabled)
+        for logger in loggers
+    ]
+    try:
+        yield
+    finally:
+        for logger, (handlers, level, propagate, disabled) in zip(loggers, settings):
+            logger.handlers = handlers
+            logger.setLevel(level)
+            logger.propagate = propagate
+            logger.disabled = disabled
+
+
+@pytest.fixture
+def publish_batch_catalog():
+    def publish(client, count, *, with_offers=False):
+        prefix = uuid4().hex
+        product_ids = [f"batch-product-{prefix}-{i}" for i in range(count)]
+        response = client.post("/api/v1/products:batch", json=[
+            {"id": product_id, "external_id": product_id, "title": f"Test product {i}"}
+            for i, product_id in enumerate(product_ids)
+        ])
+        assert response.status_code == 200 and response.json()["succeeded"] == count, response.text
+
+        offer_ids = []
+        if with_offers:
+            offer_ids = [f"batch-offer-{prefix}-{i}" for i in range(count)]
+            response = client.post("/api/v1/offers:batch", json=[
+                {"id": offer_id, "product_id": product_id, "sku": offer_id}
+                for product_id, offer_id in zip(product_ids, offer_ids)
+            ])
+            assert response.status_code == 200 and response.json()["succeeded"] == count, response.text
+        return product_ids, offer_ids
+
+    return publish
+
+
 @pytest.fixture(autouse=True)
 def reset_auth_ttl(monkeypatch):
     """Сбрасывает TTL токенов на дефолтные значения перед каждым тестом"""
@@ -39,7 +85,43 @@ _seed_executed = False
 
 
 @pytest.fixture(autouse=True)
-def clean_database():
+def hosting_invoice_runtime_role(request, setup_test_database):
+    """Exercise invoice RLS even when the synthetic database uses an admin login."""
+    if request.node.path.name != "test_hosting_invoices.py":
+        yield
+        return
+
+    role = f"hosting_invoice_test_{uuid4().hex}"
+    with db._engine.begin() as connection:
+        bypasses_rls = connection.scalar(text("""
+            SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user
+        """))
+        if bypasses_rls:
+            connection.exec_driver_sql(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.exec_driver_sql(f"GRANT {role} TO CURRENT_USER")
+            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA public TO {role}")
+            connection.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
+            connection.exec_driver_sql(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role}")
+
+    if not bypasses_rls:
+        yield
+        return
+
+    def apply_runtime_role(session, transaction, connection):
+        connection.exec_driver_sql(f"SET LOCAL ROLE {role}")
+
+    event.listen(db._SessionLocal, "after_begin", apply_runtime_role)
+    try:
+        yield
+    finally:
+        event.remove(db._SessionLocal, "after_begin", apply_runtime_role)
+        with db._engine.begin() as connection:
+            connection.exec_driver_sql(f"DROP OWNED BY {role}")
+            connection.exec_driver_sql(f"DROP ROLE {role}")
+
+
+@pytest.fixture(autouse=True)
+def clean_database(hosting_invoice_runtime_role):
     """
     Fixture to clean database between tests
     """
@@ -91,6 +173,8 @@ def setup_test_database():
         cfg = Config(os.path.join(project_root, "alembic.ini"))
         cfg.set_main_option("script_location", os.path.join(project_root, "alembic"))
         cfg.set_main_option("prepend_sys_path", project_root)
+        # In-process migrations must preserve pytest's logging configuration.
+        cfg.attributes["configure_logging"] = False
         command.upgrade(cfg, "head")
     except Exception as exc:
         print(f"⚠️  Warning: alembic upgrade failed: {exc}")

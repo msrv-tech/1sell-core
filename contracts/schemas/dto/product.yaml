@@ -1,0 +1,29 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Product
+type: object
+properties:
+  id: { type: string, description: "Идентификатор товара" }
+  external_id: { type: string, description: "Внешний ID из источника" }
+  title: { type: string, description: "Название" }
+  description: { type: string, description: "Описание" }
+  primary_category_id: { type: string, description: "ID основной категории" }
+  images:
+    type: array
+    description: Absolute URLs to images (S3/CDN or local in dev)
+    items: { type: string, format: uri }
+  videos:
+    type: array
+    description: External video URLs (YouTube/Vimeo/etc)
+    items: { type: string, format: uri }
+  primary_image_url:
+    type: string
+    format: uri
+    description: Preferred image for listing cards
+  attributes: { type: object, additionalProperties: true, description: "Произвольные атрибуты на уровне продукта" }
+  updated_at: { type: string, format: date-time, description: "Дата обновления" }
+required: [external_id, title]
+example:
+  id: p-100
+  external_id: demo-p-100
+  title: T-Shirt
+  primary_category_id: cat-apparel

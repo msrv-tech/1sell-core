@@ -6,10 +6,11 @@ from src.core.app import create_app
 client = TestClient(create_app())
 
 
-def test_offers_batch_success():
+def test_offers_batch_success(publish_batch_catalog):
+    (first, second), _ = publish_batch_catalog(client, 2)
     payload = [
-        {"product_id": "p1", "sku": "s1"},
-        {"product_id": "p2", "sku": "s2"},
+        {"product_id": first, "sku": "s1"},
+        {"product_id": second, "sku": "s2"},
     ]
     r = client.post("/api/v1/offers:batch", json=payload)
     assert r.status_code == 200
@@ -19,10 +20,11 @@ def test_offers_batch_success():
     assert data.get("errors") is None
 
 
-def test_offers_batch_partial_errors():
+def test_offers_batch_partial_errors(publish_batch_catalog):
+    (first, second), _ = publish_batch_catalog(client, 2)
     payload = [
-        {"product_id": "p1", "sku": "ok"},
-        {"product_id": "p2"},  # no sku
+        {"product_id": first, "sku": "ok"},
+        {"product_id": second},  # no sku
         {"sku": "no_product"},  # no product_id
     ]
     r = client.post("/api/v1/offers:batch", json=payload)
@@ -34,9 +36,10 @@ def test_offers_batch_partial_errors():
     assert err_indices == [1, 2]
 
 
-def test_offers_idempotency_same_body():
-    payload = [{"product_id": "p", "sku": "s"}]
-    headers = {"Idempotency-Key": "k-off-1"}
+def test_offers_idempotency_same_body(publish_batch_catalog):
+    (product_id,), _ = publish_batch_catalog(client, 1)
+    payload = [{"product_id": product_id, "sku": "s"}]
+    headers = {"Idempotency-Key": product_id}
     r1 = client.post("/api/v1/offers:batch", json=payload, headers=headers)
     r2 = client.post("/api/v1/offers:batch", json=payload, headers=headers)
     assert r1.status_code == 200
@@ -44,11 +47,12 @@ def test_offers_idempotency_same_body():
     assert r1.json() == r2.json()
 
 
-def test_offers_idempotency_conflict():
-    headers = {"Idempotency-Key": "k-off-2"}
-    r1 = client.post("/api/v1/offers:batch", json=[{"product_id": "p", "sku": "a"}], headers=headers)
+def test_offers_idempotency_conflict(publish_batch_catalog):
+    (product_id,), _ = publish_batch_catalog(client, 1)
+    headers = {"Idempotency-Key": product_id}
+    r1 = client.post("/api/v1/offers:batch", json=[{"product_id": product_id, "sku": "a"}], headers=headers)
     assert r1.status_code == 200
-    r2 = client.post("/api/v1/offers:batch", json=[{"product_id": "p", "sku": "b"}], headers=headers)
+    r2 = client.post("/api/v1/offers:batch", json=[{"product_id": product_id, "sku": "b"}], headers=headers)
     assert r2.status_code == 409
 
 

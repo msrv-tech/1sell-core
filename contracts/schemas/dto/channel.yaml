@@ -1,0 +1,9 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Channel
+type: object
+properties:
+  id: { type: string, description: "Идентификатор канала" }
+  type: { type: string, description: "Тип канала (маркетплейс, сайт и т. п.)" }
+  config: { type: object, additionalProperties: true, description: "Конфигурация/секреты" }
+  status: { type: string, description: "Статус подключения" }
+required: [id, type]

@@ -32,11 +32,11 @@ _http_request_errors_total = Counter(
     registry=_registry,
 )
 
-# Rate limit rejections per tenant/key
+# Rate limit rejections by bucket scope
 _rate_limit_rejections_total = Counter(
     "rate_limit_rejections_total",
     "Total requests rejected by rate limiter",
-    ["tenant", "key"],
+    ["scope"],
     registry=_registry,
 )
 
@@ -61,17 +61,19 @@ def healthz():
 @router.get(
     "/readyz",
     summary="Readiness / Готовность",
-    responses={200: {"description": "OK"}},
+    responses={
+        200: {"description": "OK"},
+        503: {"description": "Database readiness check failed"},
+    },
 )
-def readyz():
-    # Проверяем соединение с БД: простой SELECT 1
+def readyz(response: Response):
     try:
-        with session_scope() as s:  # noqa: F841 - побочный эффект подключения
-            s.execute(text("SELECT 1"))
-        db = True
+        with session_scope() as session:
+            session.execute(text("SELECT 1"))
     except Exception:
-        db = False
-    return {"ready": db}
+        response.status_code = 503
+        return {"ready": False}
+    return {"ready": True}
 
 
 @router.get(
@@ -94,8 +96,8 @@ def observe_latency(path: str, method: str, seconds: float) -> None:
     _http_request_latency_seconds.labels(path=path, method=method).observe(seconds)
 
 
-def inc_rate_limit_rejection(tenant: str, key: str) -> None:
-    _rate_limit_rejections_total.labels(tenant=tenant, key=key).inc()
+def inc_rate_limit_rejection(scope: str) -> None:
+    _rate_limit_rejections_total.labels(scope=scope).inc()
 
 
 def inc_cart_merge() -> None:

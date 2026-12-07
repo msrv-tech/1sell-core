@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import os
 import secrets
 from typing import Optional
 
-import os
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from ..db import session_scope
 from ..repositories.api_keys import ApiKeysRepository
+from ..repositories.tenants import TenantsRepository
+from ..mw.tenant import integration_access_mode
 
 
 _SHOW_INTERNAL = os.getenv("DOCS_INTERNAL", "0") == "1"
@@ -15,9 +17,9 @@ router = APIRouter(prefix="/internal/api-keys", tags=["internal"], include_in_sc
 
 
 def _require_internal(header: Optional[str] = Header(default=None, alias="X-Internal-Token")) -> None:
-    expected = (header or "").strip()
-    allow = (expected and expected == "dev-internal") or False
-    if not allow:
+    expected = os.getenv("INTERNAL_API_KEYS_TOKEN", "").strip()
+    supplied = (header or "").strip()
+    if not expected or not secrets.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8")):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
@@ -39,11 +41,16 @@ def list_keys():
     summary="Create API key / Создать API-ключ",
     responses={200: {"description": "Created"}, 401: {"description": "Unauthorized"}},
 )
-def create_key(role: str):
+def create_key(role: str, tenant_id: str | None = None):
     key = secrets.token_urlsafe(24)
     with session_scope() as s:
+        if integration_access_mode() == "saas":
+            if role not in {"read", "write", "readwrite"}:
+                raise HTTPException(status_code=422, detail="invalid_role")
+            if not tenant_id or not TenantsRepository(s).is_enabled(tenant_id):
+                raise HTTPException(status_code=422, detail="active_tenant_required")
         repo = ApiKeysRepository(s)
-        repo.create(key, role)
+        repo.create(key, role, tenant_id)
         s.commit()
     return {"key": key, "role": role}
 

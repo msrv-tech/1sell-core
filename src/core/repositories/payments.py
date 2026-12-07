@@ -30,16 +30,17 @@ class PaymentsRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
         md = MetaData()
-        self._payments = Table("payments", md, autoload_with=session.bind)
-        self._payment_events = Table("payment_events", md, autoload_with=session.bind)
-        self._payment_refunds = Table("payment_refunds", md, autoload_with=session.bind)
+        connection = session.connection()
+        self._payments = Table("payments", md, autoload_with=connection)
+        self._payment_events = Table("payment_events", md, autoload_with=connection)
+        self._payment_refunds = Table("payment_refunds", md, autoload_with=connection)
 
     # Payment intents -----------------------------------------------------------------
     def create_intent(
         self,
         payment_id: str,
         order_id: str,
-        amount: float,
+        amount: Decimal | float,
         currency: str,
         provider: str,
         status: str,
@@ -101,15 +102,21 @@ class PaymentsRepository:
             .values(values)
         )
 
-    def get_by_id(self, payment_id: str) -> Optional[PaymentRow]:
-        row = (
-            self.session.execute(
-                select(self._payments).where(self._payments.c.id == payment_id)
-            )
-            .mappings()
-            .first()
-        )
+    def get_by_id(self, payment_id: str, *, lock: bool = False, skip_locked: bool = False) -> Optional[PaymentRow]:
+        query = select(self._payments).where(self._payments.c.id == payment_id)
+        if lock:
+            query = query.with_for_update(skip_locked=skip_locked)
+        row = self.session.execute(query).mappings().first()
         return dict(row) if row else None
+
+    def latest_id_for_order(self, order_id: str) -> str | None:
+        payments = self._payments.c
+        return self.session.scalar(
+            select(payments.id)
+            .where(payments.order_id == order_id)
+            .order_by(payments.created_at.desc(), payments.id.desc())
+            .limit(1)
+        )
 
     def get_by_provider_intent(
         self, provider: str, provider_intent_id: str
@@ -149,16 +156,23 @@ class PaymentsRepository:
         self,
         refund_id: str,
         payment_id: str,
-        amount: float,
+        amount: Decimal | float,
         currency: str,
         status: str,
         payload: Dict[str, Any],
         provider_refund_id: Optional[str] = None,
+        *,
+        request_key_hash: str | None = None,
+        retry_deadline: datetime | None = None,
     ) -> None:
+        reservation = {}
+        if request_key_hash is not None:
+            reservation = {"request_key_hash": request_key_hash, "retry_deadline": retry_deadline}
         now = datetime.now(timezone.utc)
         self.session.execute(
             insert(self._payment_refunds).values(
                 {
+                    **reservation,
                     "id": refund_id,
                     "payment_id": payment_id,
                     "amount": amount,

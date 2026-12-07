@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import json
+from pathlib import Path
 from datetime import datetime, timezone
 from sqlalchemy import MetaData, Table, delete, text
 
@@ -10,6 +11,10 @@ from ..celery_app import celery_app
 from ..db import session_scope
 from ..media_client import get_media_client
 from ..media_config import media_config
+from ..media_scope import managed_media_key, media_prefix, owns_media_key
+from ..mw.tenant import integration_access_mode, tenant_var
+from ..repositories.tenants import maintenance_tenants
+from ..services.ttl_cleanup import cleanup_carts_once
 
 
 @celery_app.task(name="src.core.tasks.cleanup.cleanup_old_carts")
@@ -21,19 +26,11 @@ def cleanup_old_carts() -> dict:
     ttl_days = int(os.getenv("CART_TTL_DAYS", "30"))
     
     try:
-        with session_scope() as s:
-            result = s.execute(
-                text(
-                    "DELETE FROM carts WHERE updated_at < (CURRENT_TIMESTAMP - INTERVAL :days || ' days')"
-                ),
-                {"days": ttl_days},
-            )
-            deleted_count = result.rowcount or 0
-            return {
-                "status": "success",
-                "deleted_count": deleted_count,
-                "ttl_days": ttl_days,
-            }
+        deleted_count = 0
+        for tenant_id in maintenance_tenants():
+            with session_scope(tenant_id=tenant_id) as session:
+                deleted_count += cleanup_carts_once(session, ttl_days)
+        return {"status": "success", "deleted_count": deleted_count, "ttl_days": ttl_days}
     except Exception as e:
         return {
             "status": "error",
@@ -48,25 +45,22 @@ def cleanup_expired_coupons() -> dict:
     Возвращает количество деактивированных купонов.
     """
     try:
-        md = MetaData()
-        with session_scope() as s:
-            t_coupons = Table("coupons", md, autoload_with=s.bind)
-            now = datetime.now(timezone.utc)
-            
-            # Обновляем active = false для истекших купонов
-            result = s.execute(
-                t_coupons.update()
-                .where(t_coupons.c.valid_until.isnot(None))
-                .where(t_coupons.c.valid_until < now)
-                .where(t_coupons.c.active == True)  # noqa: E712
-                .values(active=False, updated_at=now)
-            )
-            deactivated_count = result.rowcount or 0
-            
-            return {
-                "status": "success",
-                "deactivated_count": deactivated_count,
-            }
+        deactivated_count = 0
+        now = datetime.now(timezone.utc)
+        for tenant_id in maintenance_tenants():
+            with session_scope(tenant_id=tenant_id) as session:
+                coupons = Table("coupons", MetaData(), autoload_with=session.connection())
+                result = session.execute(
+                    coupons.update()
+                    .where(
+                        coupons.c.tenant_id == text("current_setting('app.tenant_id')"),
+                        coupons.c.valid_until < now,
+                        coupons.c.active.is_(True),
+                    )
+                    .values(active=False, updated_at=now)
+                )
+                deactivated_count += result.rowcount or 0
+        return {"status": "success", "deactivated_count": deactivated_count}
     except Exception as e:
         return {
             "status": "error",
@@ -81,21 +75,19 @@ def cleanup_idempotency_keys() -> dict:
     Возвращает количество удалённых записей.
     """
     try:
-        md = MetaData()
-        with session_scope() as s:
-            t = Table("idempotency", md, autoload_with=s.bind)
-            stmt = (
-                delete(t)
-                .where(t.c.expires_at.isnot(None))
-                .where(t.c.expires_at < datetime.now(timezone.utc))
-            )
-            result = s.execute(stmt)
-            deleted_count = result.rowcount or 0
-            
-            return {
-                "status": "success",
-                "deleted_count": deleted_count,
-            }
+        deleted_count = 0
+        now = datetime.now(timezone.utc)
+        for tenant_id in maintenance_tenants():
+            with session_scope(tenant_id=tenant_id) as session:
+                for name in ("idempotency", "idempotency_keys"):
+                    table = Table(name, MetaData(), autoload_with=session.connection())
+                    deleted_count += session.execute(
+                        delete(table).where(
+                            table.c.tenant_id == text("current_setting('app.tenant_id')"),
+                            table.c.expires_at < now,
+                        )
+                    ).rowcount or 0
+        return {"status": "success", "deleted_count": deleted_count}
     except Exception as e:
         return {
             "status": "error",
@@ -114,7 +106,8 @@ def cleanup_old_cart_items() -> dict:
             result = s.execute(
                 text("""
                     DELETE FROM cart_items 
-                    WHERE cart_id NOT IN (SELECT id FROM carts)
+                    WHERE tenant_id = current_setting('app.tenant_id', true)
+                      AND cart_id NOT IN (SELECT id FROM carts)
                 """)
             )
             deleted_count = result.rowcount or 0
@@ -137,86 +130,56 @@ def cleanup_orphaned_media() -> dict:
     Удаляет осиротевшие медиа объекты из хранилища.
     Осиротевшие объекты - это файлы, которые не привязаны ни к одному продукту или предложению.
     """
-    try:
-        media_client = get_media_client()
-        deleted_count = 0
-        errors = []
-        
-        with session_scope() as s:
-            md = MetaData()
-            # Получаем все URL медиа из продуктов
-            product_media_urls = set()
-            
-            product_rows = s.execute(
-                text("SELECT images FROM products WHERE images IS NOT NULL AND images::text != '[]'")
-            ).fetchall()
-            
-            for row in product_rows:
-                try:
-                    images = json.loads(row[0]) if isinstance(row[0], str) else row[0]
-                    if isinstance(images, list):
-                        product_media_urls.update(images)
-                except (json.JSONDecodeError, TypeError):
-                    continue
-            
-            # Получаем все URL медиа из предложений (если есть колонка images)
+    deleted_count = 0
+    errors = []
+    fatal_errors = []
+    if media_config.is_local_backend():
+        root = Path(media_config.local_path)
+        saas = integration_access_mode() == "saas"
+        for tenant_id in maintenance_tenants():
+            scope = tenant_var.set(tenant_id or "default")
             try:
-                t_offers = Table("offers", md, autoload_with=s.bind)
-                if 'images' in [c.name for c in t_offers.columns]:
-                    offer_rows = s.execute(
-                        text("SELECT images FROM offers WHERE images IS NOT NULL AND images::text != '[]'")
-                    ).fetchall()
-                    
-                    for row in offer_rows:
-                        try:
-                            images = json.loads(row[0]) if isinstance(row[0], str) else row[0]
-                            if isinstance(images, list):
-                                product_media_urls.update(images)
-                        except (json.JSONDecodeError, TypeError):
-                            continue
-            except Exception:
-                # Колонка images может не существовать в offers
-                pass
-        
-        # Получаем список всех объектов в хранилище
-        # Для локального хранилища - сканируем файловую систему
-        if media_config.is_local_backend():
-            from pathlib import Path
-            
-            media_path = Path(media_config.local_path)
-            if media_path.exists():
-                for file_path in media_path.rglob("*"):
-                    if file_path.is_file():
-                        # Формируем URL файла
-                        relative_path = file_path.relative_to(media_path)
-                        file_url = f"{media_config.base_url.rstrip('/')}/{relative_path}"
-                        
-                        # Если файл не привязан ни к одному продукту/предложению
-                        if file_url not in product_media_urls:
+                references = set()
+                with session_scope(tenant_id=tenant_id) as session:
+                    offer_fields = set(session.execute(text("""
+                        SELECT attname FROM pg_catalog.pg_attribute
+                        WHERE attrelid = to_regclass('offers')
+                          AND attnum > 0 AND NOT attisdropped
+                          AND attname IN ('images', 'videos')
+                    """)).scalars())
+                    columns = [("products", "images")]
+                    columns.extend(("offers", field) for field in ("images", "videos") if field in offer_fields)
+                    for table, field in columns:
+                        rows = session.execute(text(f"SELECT {field} FROM {table} WHERE {field} IS NOT NULL")).fetchall()
+                        for (media,) in rows:
                             try:
-                                media_client.delete_object(str(relative_path))
-                                deleted_count += 1
-                            except Exception as e:
-                                errors.append(f"Failed to delete {relative_path}: {str(e)}")
-        
-        # Для S3/MinIO - получаем список объектов через API
-        elif media_config.is_s3_backend():
-            try:
-                # Здесь нужно реализовать получение списка объектов из S3
-                # Пока что пропускаем S3, так как это требует дополнительной реализации
-                pass
-            except Exception as e:
-                errors.append(f"S3 cleanup error: {str(e)}")
-        
-        return {
-            "status": "success",
-            "deleted_count": deleted_count,
-            "errors": errors,
-            "backend": media_config.backend.value,
-        }
-        
-    except Exception as e:
-        return {
-            "status": "error",
-            "error": str(e),
-        }
+                                items = json.loads(media) if isinstance(media, str) else media
+                            except json.JSONDecodeError:
+                                if saas:
+                                    raise
+                                continue
+                            if isinstance(items, list):
+                                references.update(managed_media_key(url) for url in items if isinstance(url, str))
+
+                media_client = get_media_client()
+                prefix = root / media_prefix(tenant_id) if saas else root
+                for path in prefix.rglob("*"):
+                    key = path.relative_to(root).as_posix()
+                    if path.is_file() and key not in references and owns_media_key(key, tenant_id or "default"):
+                        try:
+                            deleted_count += int(media_client.delete_object(key))
+                        except Exception as exc:
+                            errors.append(f"Failed to delete {key}: {exc}")
+            except Exception as exc:
+                fatal_errors.append(str(exc))
+            finally:
+                tenant_var.reset(scope)
+    result = {
+        "status": "error" if fatal_errors else "success",
+        "deleted_count": deleted_count,
+        "errors": fatal_errors + errors,
+        "backend": media_config.backend.value,
+    }
+    if fatal_errors:
+        result["error"] = fatal_errors[0]
+    return result

@@ -16,6 +16,7 @@ from ..payments.schemas import (
     PaymentRefundSchema,
 )
 from ..payments.service import PaymentService
+from ..payments.connectors.yookassa import YOOKASSA_TEST_PROVIDER_NAME
 
 
 router = APIRouter(tags=["payments-intents"])
@@ -53,6 +54,15 @@ def _handle_service_error(exc: ValueError) -> HTTPException:
     )
 
 
+def _is_test_payment(service: PaymentService, request: Request, payment_id: str) -> bool:
+    row = service.repo.get_by_id(payment_id)
+    if row is None or row["provider"] != YOOKASSA_TEST_PROVIDER_NAME:
+        return False
+    if not getattr(request.state, "integration_authorized", False):
+        raise HTTPException(status_code=401, detail={"code": "unauthorized"})
+    return True
+
+
 @router.post(
     "/payments/intents",
     response_model=PaymentIntentSchema,
@@ -84,8 +94,6 @@ def create_payment_intent(
             raise _handle_service_error(exc)
 
         response_data = intent.model_dump()
-        s.commit()
-
         if idempotency_key:
             idempotency_repo.create(
                 idempotency_key,
@@ -127,6 +135,12 @@ def cancel_payment_intent(
         service = PaymentService(s)
         idempotency_repo = IdempotencyRepository(s)
 
+        if _is_test_payment(service, request, payment_id):
+            try:
+                return service.cancel_intent(payment_id)
+            except ValueError as exc:
+                raise _handle_service_error(exc) from exc
+
         cache_key_payload = {"id": payment_id}
         if idempotency_key:
             cached = idempotency_repo.get_valid(
@@ -144,8 +158,6 @@ def cancel_payment_intent(
             raise _handle_service_error(exc)
 
         response_data = intent.model_dump()
-        s.commit()
-
         if idempotency_key:
             idempotency_repo.create(
                 idempotency_key,
@@ -173,6 +185,12 @@ def create_payment_refund(
         service = PaymentService(s)
         idempotency_repo = IdempotencyRepository(s)
 
+        if _is_test_payment(service, request, payload.payment_id):
+            try:
+                return service.create_refund(payload, request_key=idempotency_key)
+            except ValueError as exc:
+                raise _handle_service_error(exc) from exc
+
         if idempotency_key:
             cached = idempotency_repo.get_valid(
                 idempotency_key,
@@ -189,8 +207,6 @@ def create_payment_refund(
             raise _handle_service_error(exc)
 
         response_data = refund.model_dump()
-        s.commit()
-
         if idempotency_key:
             idempotency_repo.create(
                 idempotency_key,
@@ -209,9 +225,12 @@ def create_payment_refund(
     response_model=PaymentRefundSchema,
     summary="Get payment refund",
 )
-def get_payment_refund(refund_id: str):
+def get_payment_refund(refund_id: str, request: Request):
     with session_scope() as s:
         service = PaymentService(s)
+        row = service.repo.get_refund(refund_id)
+        if row is not None and row.get("retry_deadline") is not None:
+            _is_test_payment(service, request, row["payment_id"])
         try:
             refund = service.get_refund(refund_id)
         except ValueError as exc:

@@ -6,6 +6,7 @@ from sqlalchemy import MetaData, Table, select, func, or_, text
 import json
 
 from ..db import session_scope
+from ..mw.tenant import get_tenant_id
 from ..models.product_types import FacetsResponse, FacetBucket
 from ..utils.slug import (
     normalize_slug,
@@ -80,6 +81,7 @@ def list_facets(
             .select_from(t_offers)
             .join(t_products, t_offers.c.product_id == t_products.c.id)
             .outerjoin(t_categories, t_products.c.category_id == t_categories.c.id)
+            .where(t_products.c.tenant_id == get_tenant_id())
         )
 
         # Добавляем join с ценами если нужна фильтрация по цене
@@ -212,7 +214,8 @@ def list_facets(
                     JOIN products p ON offers.product_id = p.id
                     LEFT JOIN categories ON p.category_id = categories.id
                     LEFT JOIN prices ON offers.id = prices.offer_id
-                    WHERE (:category IS NULL OR categories.path = :category OR categories.path LIKE :category_pattern)
+                    WHERE p.tenant_id = :tenant_id
+                      AND (:category IS NULL OR categories.path = :category OR categories.path LIKE :category_pattern)
                       AND (:q IS NULL OR p.title ILIKE :q_pattern)
                       AND (:price_min IS NULL OR prices.amount >= :price_min)
                       AND (:price_max IS NULL OR prices.amount <= :price_max)
@@ -231,6 +234,7 @@ def list_facets(
                     {
                         "offer_ids": offer_ids,
                         "attr_code": attr_code,
+                        "tenant_id": get_tenant_id(),
                         "category": category,
                         "category_pattern": f"{category}/%" if category else None,
                         "q": q,

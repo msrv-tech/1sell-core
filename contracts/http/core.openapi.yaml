@@ -1,0 +1,2259 @@
+openapi: 3.0.3
+info:
+  title: 1sell Core API
+  version: 0.1.36
+  description: >-
+    Публичный и административный REST API ядра 1sell. Описывает каталожные
+    эндпоинты (товары, оферы, цены, остатки), корзину, аутентификацию, а также
+    вспомогательные операции (медиа, типы продуктов, фасеты фильтров).
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /products:batch:
+    post:
+      operationId: batchProducts
+      summary: Batch upsert of products
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Product'
+      responses:
+        '200':
+          description: Batch result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResult'
+  /offers:batch:
+    post:
+      operationId: batchOffers
+      summary: Batch upsert of offers (SKU)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Offer'
+      responses:
+        '200':
+          description: Batch result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResult'
+  /prices:batch:
+    post:
+      operationId: batchPrices
+      summary: Batch upsert of prices
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Price'
+      responses:
+        '200':
+          description: Batch result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResult'
+  /stocks:batch:
+    post:
+      operationId: batchStocks
+      summary: Batch upsert of stocks
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Stock'
+      responses:
+        '200':
+          description: Batch result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResult'
+  /orders:
+    get:
+      operationId: listOrders
+      summary: List orders delta
+      parameters:
+        - in: query
+          name: updated_since
+          schema: { type: string, format: date-time }
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: channel
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        - in: query
+          name: cursor
+          schema: { type: string }
+      responses:
+        '200':
+          description: Orders list (delta)
+          headers:
+            X-Next-Updated-Since:
+              schema: { type: string, format: date-time }
+              description: Watermark of the latest updated_at in the response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Order'
+    post:
+      operationId: createOrder
+      summary: Создать заказ
+      description: В режиме SaaS витрина использует проверенный домен и цены Core. Гостевой заказ допускается.
+        При активной оферте нужна её принятая версия. Один ключ идемпотентности возвращает исходный заказ.
+      security:
+        - {}
+        - buyerBearer: []
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - in: header
+          name: X-Guest-Order-Session
+          description: Случайный токен гостевого заказа. Витрина может передать его заранее и повторить запрос с тем же токеном.
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderCreateRequest' }
+      responses:
+        '201':
+          description: Созданный или исходный заказ
+          headers:
+            X-Sale-Terms-Version: { $ref: '#/components/headers/SaleTermsVersion' }
+            X-Guest-Order-Session: { $ref: '#/components/headers/GuestOrderSession' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderCreated' }
+        '409':
+          description: Конфликт версии оферты или ключа идемпотентности.
+        '422':
+          description: Ошибка запроса или недоступный товар.
+  /products:
+    get:
+      operationId: listProducts
+      summary: List products delta
+      parameters:
+        - in: query
+          name: updated_since
+          schema: { type: string, format: date-time }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        - in: query
+          name: cursor
+          schema: { type: string }
+      responses:
+        '200':
+          description: Products list (delta)
+          headers:
+            X-Next-Updated-Since:
+              schema: { type: string, format: date-time }
+              description: Watermark of the latest updated_at in the response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Product'
+        '429':
+          description: Rate limited
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /meta/sale-terms:
+    get:
+      operationId: getSaleTermsConfig
+      summary: Получить действующую оферту магазина
+      security: []
+      responses:
+        '200':
+          description: Текущая версия и ссылка на документ. Оба поля равны null, если оферта не настроена.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant_id, version, document_url]
+                properties:
+                  tenant_id: { type: string }
+                  version: { type: string, nullable: true }
+                  document_url: { type: string, format: uri, nullable: true }
+        '404':
+          description: Неизвестный домен витрины в режиме SaaS.
+  /meta/auth-config:
+    get:
+      operationId: getAuthConfig
+      summary: Публичная конфигурация авторизации для headless витрины
+      description: >-
+        Возвращает режим авторизации по email (пароль или одноразовый код),
+        список доступных OAuth-провайдеров и рекомендуемые TTL токенов для UI.
+        Не требует аутентификации, может кэшироваться на 60 секунд на стороне
+        клиента/прокси.
+      responses:
+        '200':
+          description: Auth config
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthConfig' }
+  /meta/address-config:
+    get:
+      operationId: getAddressAutocompleteConfig
+      summary: Публичная конфигурация автодополнения адреса
+      description: >-
+        Возвращает настройки автоподсказок адреса для витрины (включено/выключено,
+        выбранный провайдер и страна по умолчанию). Реальный доступ к стороннему
+        провайдеру (DaData) выполняется сервером платформы; секреты не выдаются на клиент.
+      responses:
+        '200':
+          description: Address autocomplete config
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AddressAutocompleteConfig' }
+  /utils/address/suggest:
+    get:
+      operationId: suggestAddress
+      summary: Подсказки адресов (проксирование через платформу)
+      description: >-
+        Возвращает подсказки адресов для строки запроса. Реализация использует
+        провайдер DaData на стороне серверного слоя (BFF/платформа). Ключи и секреты
+        не доступны на клиенте. Эндпоинт может быть ограничен по rate limit.
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 256 }
+          description: Строка адреса для подсказки
+        - in: query
+          name: country
+          required: false
+          schema: { type: string, default: RU }
+          description: ISO‑код страны (по умолчанию RU)
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+          description: Максимум результатов
+      responses:
+        '200':
+          description: Массив подсказок адресов
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AddressSuggestion' }
+  /account/addresses:
+    get:
+      operationId: listUserAddresses
+      summary: Список адресов пользователя (адресная книга)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Массив адресов пользователя
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserAddress' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      operationId: createUserAddress
+      summary: Добавить адрес в адресную книгу пользователя
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserAddressCreate' }
+      responses:
+        '201':
+          description: Созданный адрес
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAddress' }
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /account/addresses/{id}:
+    patch:
+      operationId: updateUserAddress
+      summary: Обновить адрес пользователя
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserAddressUpdate' }
+      responses:
+        '200':
+          description: Обновлённый адрес
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAddress' }
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      operationId: deleteUserAddress
+      summary: Удалить адрес пользователя
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: No Content }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /orders/statuses:batch:
+    post:
+      operationId: batchOrderStatuses
+      summary: Batch update of order statuses and tracking
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/OrderStatusUpdate'
+      responses:
+        '200':
+          description: Batch result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResult'
+  /catalog/products:
+    get:
+      operationId: listCatalogProducts
+      summary: Публичный поиск товаров
+      security: []
+      description: >-
+        Доступен без авторизации. Возвращает товары с минимальной обычной ценой
+        по всем вариантам, если такая цена есть. Ценовые и атрибутные фильтры
+        могут совпасть на разных вариантах одного товара. Сравните цены и
+        атрибуты конкретных вариантов по ID товара. Цены каталога уточняются в чекауте.
+      parameters:
+        - in: query
+          name: ids
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: false
+          description: >-
+            Список ID товаров для выборки (comma-separated). Пример: ids=p-1,p-2.
+            При указании возвращается только подмножество по заданным ID.
+        - in: query
+          name: category
+          schema: { type: string }
+          description: Путь основной категории без крайних слешей, включая подкатегории
+        - in: query
+          name: q
+          schema: { type: string }
+          description: Поиск по названию товара без учёта регистра
+        - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [updated_desc, updated_asc, price_asc, price_desc, title_asc, title_desc]
+            default: updated_desc
+          description: >-
+            Сортировка: updated_desc, updated_asc, price_asc, price_desc, title_asc, title_desc
+        - in: query
+          name: price_min
+          schema: { type: number, format: decimal }
+          description: >-
+            Нижняя граница цены (включительно) в денежных единицах каталога.
+            Применяется к обычной цене (regular) варианта. Отрицательная граница игнорируется,
+            нечисловое значение приводит к HTTP 400.
+        - in: query
+          name: price_max
+          schema: { type: number, format: decimal }
+          description: >-
+            Верхняя граница цены (включительно) в денежных единицах каталога.
+            Применяется к обычной цене (regular) варианта. Отрицательная граница игнорируется,
+            нечисловое значение приводит к HTTP 400.
+        - in: query
+          name: filters
+          schema: { type: string }
+          example: '{"brand":["acme"],"color":["red","blue"]}'
+          description: >-
+            Один URL-кодированный query-параметр со строкой JSON.
+            Ключи объекта — коды атрибутов, значения — массивы строк value_slug.
+            Достаточно одного значения из массива, разные атрибуты должны
+            совпасть одновременно. brand применяется к товару, остальные
+            атрибуты — к одному варианту.
+            Пример в URL: filters=%7B%22color%22%3A%5B%22red%22%5D%7D.
+      responses:
+        '200':
+          description: Products
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProductPublic' }
+  /catalog/offers:
+    get:
+      operationId: listCatalogOffers
+      summary: Публичный список вариантов товара
+      security: []
+      description: >-
+        Доступен без авторизации. Возвращает варианты с обычной ценой (regular).
+        Используйте цену и атрибуты для сравнения вариантов одного товара.
+        Цены каталога уточняются в чекауте.
+      parameters:
+        - in: query
+          name: product_id
+          schema: { type: string }
+          description: ID товара из списка каталога. Без параметра возвращаются варианты всех товаров.
+      responses:
+        '200':
+          description: Варианты товаров
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OfferPublic' }
+  /catalog/products/{id}:
+    get:
+      operationId: getCatalogProductById
+      summary: Публичная карточка товара
+      security: []
+      description: >-
+        Доступна без авторизации. Возвращает характеристики, описание,
+        изображения и варианты товара. Цены каталога уточняются в чекауте.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Product details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductDetail' }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /catalog/products/{id}/reviews:
+    get:
+      operationId: listCatalogProductReviews
+      summary: Список отзывов по товару (страница/курсором)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: cursor
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Reviews
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Review' }
+                  next_cursor: { type: string, nullable: true }
+                required: [items]
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /catalog/facets:
+    get:
+      operationId: listFacets
+      summary: Фасеты (бакеты значений) для текущей выборки каталога
+      security: []
+      description: >-
+        Доступны без авторизации. Возвращает значения и счётчики для уточнения
+        поиска. Используйте value_slug из фасетов атрибутов в параметре filters.
+        Цены каталога уточняются в чекауте.
+      parameters:
+        - in: query
+          name: category
+          schema: { type: string }
+          description: ID, код или путь категории. Путь без крайних слешей включает подкатегории.
+        - in: query
+          name: q
+          schema: { type: string }
+          description: Поиск по названию товара без учёта регистра
+        - in: query
+          name: price_min
+          schema: { type: number, format: decimal }
+          description: >-
+            Нижняя граница цены (включительно) в денежных единицах каталога.
+            Применяется к цене варианта. Отрицательная граница игнорируется,
+            нечисловое значение приводит к HTTP 400.
+        - in: query
+          name: price_max
+          schema: { type: number, format: decimal }
+          description: >-
+            Верхняя граница цены (включительно) в денежных единицах каталога.
+            Применяется к цене варианта. Отрицательная граница игнорируется,
+            нечисловое значение приводит к HTTP 400.
+        - in: query
+          name: filters
+          schema: { type: string }
+          example: '{"brand":["acme"],"color":["red","blue"]}'
+          description: >-
+            Один URL-кодированный query-параметр со строкой JSON.
+            Ключи объекта — коды атрибутов, значения — массивы строк value_slug.
+            Достаточно одного значения из массива, разные атрибуты должны
+            совпасть одновременно. brand применяется к товару, остальные
+            атрибуты — к одному варианту.
+            Пример в URL: filters=%7B%22color%22%3A%5B%22red%22%5D%7D.
+      responses:
+        '200':
+          description: Facet buckets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacetsResponse'
+  /admin/catalog/product-types:
+    get:
+      operationId: listProductTypes
+      summary: Список типов продуктов с определениями атрибутов
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Product types
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProductType' }
+  /catalog/categories:
+    get:
+      operationId: listCategories
+      summary: Список категорий (плоский)
+      responses:
+        '200':
+          description: Categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Category' }
+  /catalog/categories/tree:
+    get:
+      operationId: getCategoriesTree
+      summary: Дерево категорий для витрины
+      responses:
+        '200':
+          description: Category tree
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CategoryTreeNode' }
+  /admin/media/upload-url:
+    post:
+      operationId: createMediaUploadUrl
+      summary: Выдать временную ссылку (pre-signed) для загрузки медиа
+      description: >-
+        Возвращает URL и заголовки для прямой загрузки в S3/MinIO. TTL ограничен,
+        в ответ также возвращается публичный URL для чтения.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaUploadRequest'
+      responses:
+        '200':
+          description: Pre-signed PUT URL and headers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaUploadResponse'
+  /admin/media/attach:
+    post:
+      operationId: attachMedia
+      summary: Привязать медиа URL к сущности (product/offer)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entity, entity_id, kind, url]
+              properties:
+                entity: { type: string, enum: [product, offer] }
+                entity_id: { type: string }
+                kind: { type: string, enum: [image, video] }
+                url: { type: string, format: uri }
+      responses:
+        '204': { description: Attached }
+  /admin/media/delete:
+    post:
+      operationId: deleteMedia
+      summary: Отвязать медиа URL (product/offer) и при необходимости удалить объект
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entity, entity_id, url]
+              properties:
+                entity: { type: string, enum: [product, offer] }
+                entity_id: { type: string }
+                url: { type: string, format: uri }
+      responses:
+        '204': { description: Deleted }
+  /exports/orders:
+    get:
+      operationId: exportOrders
+      summary: Export orders with cursor pagination
+      parameters:
+        - in: query
+          name: format
+          schema: { type: string, enum: [csv, json], default: json }
+        - in: query
+          name: cursor
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 5000, default: 1000 }
+      responses:
+        '200':
+          description: Exported data
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: attachment filename for csv
+            X-Next-Updated-Since:
+              schema: { type: string, format: date-time }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+            text/csv:
+              schema: { type: string }
+  /auth/me:
+    get:
+      operationId: me
+      summary: Get current profile
+      responses:
+        '200':
+          description: Current profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /auth/signup:
+    post:
+      operationId: signup
+      summary: Sign up by email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignupRequest'
+      responses:
+        '200': { description: OK }
+        '409': { description: Email already exists }
+  /auth/confirm:
+    post:
+      operationId: confirmEmail
+      summary: Confirm email by code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmRequest'
+      responses:
+        '200': { description: OK }
+        '400': { description: Invalid code }
+  /auth/login:
+    post:
+      operationId: login
+      summary: Login by email/password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401': { description: Unauthorized }
+  /auth/register:
+    post:
+      operationId: register
+      summary: Register user (password flow)
+      description: >-
+        Регистрация пользователя паролем. Если AUTH_MODE=password — создаёт пользователя
+        и возвращает пару токенов. Если AUTH_MODE=otp — работает как алиас к /auth/signup
+        (код подтверждения отправлен на email).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '200':
+          description: Token pair (AUTH_MODE=password)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '202':
+          description: Confirmation required (AUTH_MODE=otp) — код отправлен
+        '409': { description: Email already exists }
+  /auth/refresh:
+    post:
+      operationId: refresh
+      summary: Refresh tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Logout current session
+      responses:
+        '204': { description: No Content }
+  /auth/reset/request:
+    post:
+      operationId: resetRequest
+      summary: Request password reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetRequest'
+      responses:
+        '200': { description: OK }
+  /auth/reset/confirm:
+    post:
+      operationId: resetConfirm
+      summary: Confirm password reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetConfirm'
+      responses:
+        '200': { description: OK }
+  /auth/oauth/{provider}/start:
+    get:
+      operationId: oauthStart
+      summary: Start demo OAuth flow
+      description: Available only with ENV set explicitly to dev or test.
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema: { type: string, enum: [google, vk] }
+      responses:
+        '200':
+          description: Authorization URL and state for the demo flow
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [auth_url, state]
+                properties:
+                  auth_url: { type: string, format: uri }
+                  state: { type: string }
+        '404': { description: Demo OAuth unavailable }
+  /auth/oauth/{provider}/callback:
+    get:
+      operationId: oauthCallback
+      summary: Demo OAuth callback
+      description: Available only with ENV set explicitly to dev or test.
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema: { type: string, enum: [google, vk] }
+        - in: query
+          name: code
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '404': { description: Demo OAuth unavailable }
+  /cart:
+    get:
+      operationId: getCart
+      summary: Get current cart (by user or guest_token)
+      parameters:
+        - $ref: '#/components/parameters/CartId'
+      responses:
+        '200':
+          description: Current cart
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      operationId: replaceCart
+      summary: Replace entire cart (idempotent)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Cart' }
+      responses:
+        '200':
+          description: Cart replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+  /cart/items:
+    post:
+      operationId: addOrUpdateCartItem
+      summary: Add or update item (idempotent per offer_id)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CartId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offer_id, qty]
+              properties:
+                offer_id: { type: string }
+                qty: { type: number, format: decimal, minimum: 0.001 }
+                if_match: { type: string, description: ETag for optimistic locking }
+      responses:
+        '200':
+          description: Item upserted, updated cart returned
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+  /cart/items/{offer_id}:
+    patch:
+      operationId: changeCartItemQty
+      summary: Change quantity for item
+      parameters:
+        - in: path
+          name: offer_id
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CartId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qty]
+              properties:
+                qty: { type: number, format: decimal, minimum: 0 }
+                if_match: { type: string }
+      responses:
+        '200':
+          description: Quantity updated
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+    delete:
+      operationId: removeCartItem
+      summary: Remove item
+      parameters:
+        - in: path
+          name: offer_id
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CartId'
+      responses:
+        '200':
+          description: Item removed
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+  /cart/apply-coupon:
+    post:
+      operationId: applyCoupon
+      summary: Apply coupon code to cart
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                if_match: { type: string }
+      responses:
+        '200':
+          description: Coupon applied
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+  /payments/intents:
+    post:
+      operationId: createPaymentIntent
+      summary: Создать платёжный intent
+      description: >-
+        Создаёт платёжный intent для заказа через прокси‑шлюз. Возвращает текущий
+        статус и возможное следующее действие (например, redirect_url для 3DS).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentIntentCreate' }
+      responses:
+        '201':
+          description: Созданный intent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentIntent' }
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /payments/intents/{id}:
+    get:
+      operationId: getPaymentIntent
+      summary: Получить платёжный intent
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Текущий intent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentIntent' }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      operationId: cancelPaymentIntent
+      summary: Отменить платёжный intent
+      description: Идемпотентно отменяет intent, если он ещё не завершён.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Обновлённый intent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentIntent' }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /payments/refunds:
+    post:
+      operationId: createPaymentRefund
+      summary: Создать возврат платежа
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRefundCreate' }
+      responses:
+        '201':
+          description: Возврат создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentRefund' }
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Payment not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /payments/refunds/{id}:
+    get:
+      operationId: getPaymentRefund
+      summary: Получить статус возврата
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Текущий статус возврата
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentRefund' }
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /payments/webhook/{provider}:
+    post:
+      operationId: paymentsWebhook
+      summary: Вебхук от платёжного провайдера
+      description: >-
+        Точка входа событий провайдеров. Подпись и источник проверяются на сервере.
+        Тело запроса передаётся коннектору. В dev/test коннектор dev принимает событие
+        без подписи провайдера. Если настроены API_KEYS, для запроса нужен
+        ключ интеграции с правом записи. Успешная обработка возвращает HTTP 200.
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema: { type: string, example: dev }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+            examples:
+              devSucceeded:
+                summary: Подтверждение платежа эмулятором
+                value: { payment_id: pi_example, status: succeeded }
+      responses:
+        '200': { description: OK }
+        '400': { description: Invalid signature or payload }
+  /dev/seed:
+    post:
+      operationId: devSeed
+      summary: Seed demo data (DEV ONLY)
+      responses:
+        '204': { description: No Content }
+  /dev/reset:
+    post:
+      operationId: devReset
+      summary: Reset demo data to initial state (DEV ONLY)
+      description: Available only with ENV set explicitly to dev.
+      responses:
+        '204': { description: No Content }
+        '404': { description: Demo reset unavailable }
+
+  /agent-checkout/grants:
+    post:
+      operationId: createAgentGrant
+      summary: Выдать токен агента
+      description: 'Без тела выдаётся токен без лимита суммы. Токен привязан к покупателю и магазину, действует до 15 минут,
+        максимум до истечения токена покупателя. Ответ с Cache-Control: no-store.'
+      security:
+        - buyerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentGrantRequest'
+      responses:
+        '201':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentGrant'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+  /agent-checkout/grants/{grant_id}/revoke:
+    post:
+      operationId: revokeAgentGrant
+      summary: Отозвать поручение агента
+      description: Отзыв запрещает новые расчёты и покупки. Покупатель сохраняет доступ к уже созданному заказу.
+      security:
+        - buyerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - name: grant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Поручение отозвано }
+        '401': { description: Требуется токен покупателя }
+        '404': { description: Поручение не найдено у этого покупателя в этом магазине }
+  /agent-checkout/quotes:
+    post:
+      operationId: createAgentQuote
+      summary: Рассчитать покупку
+      description: Самовывоз по обычным ценам (regular) с проверкой остатка основного склада (main). Повторяющиеся
+        позиции объединяются. Итоги строк округляются до двух знаков по правилу half-up. Скидка, доставка и сборы
+        равны нулю. Расчёт действует до 5 минут, максимум до истечения токена агента.
+      security:
+        - agentBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentQuoteRequest'
+      responses:
+        '201':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentQuote'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '422':
+          description: validation_error, missing_item_identifier, offer_not_found, ambiguous_sku, insufficient_stock,
+            no_price, invalid_currency или currency_mismatch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+  /agent-checkout/quotes/{quote_id}:
+    get:
+      operationId: getAgentQuote
+      summary: Прочитать расчёт
+      description: Доступен покупателю, которому принадлежит расчёт, или по токену агента, создавшему расчёт.
+      security:
+        - buyerBearer: []
+        - agentBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - $ref: '#/components/parameters/AgentQuoteId'
+      responses:
+        '200':
+          description: Успешный ответ
+          headers:
+            X-Sale-Terms-Version: { $ref: '#/components/headers/SaleTermsVersion' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentQuote'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '404':
+          description: quote_not_found — расчёт отсутствует в области доступа покупателя или токена агента.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '410':
+          description: quote_expired — срок расчёта истёк.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+  /agent-checkout/quotes/{quote_id}/confirm:
+    post:
+      operationId: confirmAgentQuote
+      summary: Подтвердить расчёт покупателем
+      description: Подтверждает сохранённые позиции и сумму после повторной сверки условий. Если магазин настроил
+        оферту, запрос должен содержать её принятую версию. Повторное успешное подтверждение сохраняет confirmed_at.
+      security:
+        - buyerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - $ref: '#/components/parameters/AgentQuoteId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sale_terms_acceptance: { $ref: '#/components/schemas/SaleTermsAcceptance' }
+      responses:
+        '200':
+          description: Успешный ответ
+          headers:
+            X-Sale-Terms-Version: { $ref: '#/components/headers/SaleTermsVersion' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentQuote'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '404':
+          description: quote_not_found — расчёт отсутствует в области доступа покупателя или токена агента.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '409':
+          description: quote_changed означает изменение расчёта или недоступность позиции. Код
+            sale_terms_acceptance_required означает, что требуется согласие с применимой версией оферты.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '410':
+          description: quote_expired — срок расчёта истёк.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+  /agent-checkout/quotes/{quote_id}/purchase:
+    post:
+      operationId: purchaseAgentQuote
+      summary: Оформить заказ и инициировать оплату
+      description: Запрос без тела. Требуется токен, создавший расчёт. Для первой попытки нужен действующий подтверждённый
+        расчёт. Ядро повторно сверяет условия, фиксирует заказ и идентификатор платежа до обращения к эмулятору. Сумма
+        должна быть больше нуля и не превышать 9999999999.99. Повторы с любым ключом для того же расчёта используют
+        те же идентификаторы, в том числе после истечения расчёта при действующем токене агента. Успешный ответ отражает
+        текущий статус платежа.
+      security:
+        - agentBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - $ref: '#/components/parameters/AgentQuoteId'
+        - $ref: '#/components/parameters/AgentPurchaseIdempotencyKey'
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPurchase'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '404':
+          description: quote_not_found — расчёт отсутствует в области доступа покупателя или токена агента.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '409':
+          description: quote_unconfirmed — нужно подтверждение покупателя. quote_changed — изменились условия или
+            больше недоступны позиции, цена либо остатки. Нужен новый расчёт и подтверждение.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '410':
+          description: quote_expired — срок расчёта истёк.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '422':
+          description: validation_error, invalid_idempotency_key или invalid_payment_amount.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '500':
+          description: internal_error — внутренняя ошибка сервера.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '503':
+          description: payment_provider_unavailable — эмулятор недоступен. Исполнение поддерживается с dev-провайдером
+            в dev/test.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+    get:
+      operationId: getAgentPurchase
+      summary: Прочитать состояние покупки и платежа
+      description: Доступен владельцу заказа или по токену агента, создавшему расчёт. Чтение возможно после истечения
+        расчёта при действующем токене. Если заказ уже записан и платёж ещё создаётся, статус pending.
+      security:
+        - buyerBearer: []
+        - agentBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - $ref: '#/components/parameters/AgentQuoteId'
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPurchase'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '404':
+          description: purchase_not_found — в области доступа вызывающего покупка отсутствует.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+  /account/orders:
+    get:
+      operationId: listBuyerOrders
+      summary: Список заказов покупателя
+      description: Заказы текущего покупателя в выбранном магазине, от новых к старым.
+      security:
+        - buyerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - in: query
+          name: limit
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BuyerOrderSummary'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '422':
+          description: validation_error — недопустимый limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+
+  /orders/{order_id}:
+    get:
+      operationId: getBuyerOrder
+      summary: Прочитать свой заказ
+      security:
+        - buyerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AgentCommerceTenant'
+        - in: path
+          name: order_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuyerOrderDetail'
+        '401':
+          description: unauthorized — требуется действительный токен указанного типа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '404':
+          description: order_not_found — заказ отсутствует в выбранном магазине или принадлежит другому покупателю.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+        '429':
+          description: rate_limited — превышен лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentCommerceError'
+
+  /orders/{order_id}/checkout/payment:
+    parameters:
+      - in: path
+        name: order_id
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getStorefrontOrderPayment
+      summary: Сверить оплату заказа витрины SaaS
+      description: После возврата с платёжной формы запрос получает подтверждённое состояние из Core.
+      security:
+        - buyerBearer: []
+        - guestOrderSession: []
+      responses:
+        '200':
+          description: Текущее состояние оплаты и резерва
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorefrontOrderPayment' }
+        '401':
+          description: Требуется токен покупателя или гостевого заказа.
+        '404':
+          description: Заказ недоступен для этой сессии или этого домена.
+    post:
+      operationId: startStorefrontOrderPayment
+      summary: Начать или восстановить оплату заказа витрины SaaS
+      description: Core использует сохранённые сумму, валюту и профиль провайдера. Повтор использует тот же идентификатор платежа.
+      security:
+        - buyerBearer: []
+        - guestOrderSession: []
+      responses:
+        '200':
+          description: Текущее состояние оплаты, резерва и доступное действие
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorefrontOrderPayment' }
+        '401':
+          description: Требуется токен покупателя или гостевого заказа.
+        '404':
+          description: Заказ недоступен для этой сессии или этого домена.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    buyerBearer:
+      type: http
+      scheme: bearer
+      description: Токен доступа покупателя из Core Auth. Заголовок X-User-Id игнорируется.
+    agentBearer:
+      type: http
+      scheme: bearer
+      description: Токен agent_ из POST /agent-checkout/grants, привязанный к покупателю и магазину.
+    guestOrderSession:
+      type: apiKey
+      in: header
+      name: X-Guest-Order-Session
+      description: Токен гостевого заказа из собственного оформления на проверенном домене.
+  headers:
+    GuestOrderSession:
+      description: Гостевой токен при создании заказа или повторе с исходным токеном. Срок действия 48 часов.
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    SaleTermsVersion:
+      description: URL-кодированная версия принятой оферты. Присутствует после сохранения согласия.
+      schema: { type: string }
+    RateLimit-Limit:
+      description: Allowed requests in the current window
+      schema: { type: integer }
+    RateLimit-Remaining:
+      description: Remaining requests in the current window
+      schema: { type: integer }
+    RateLimit-Reset:
+      description: Seconds until the rate limit window resets
+      schema: { type: integer }
+  parameters:
+    AgentCommerceTenant:
+      in: header
+      name: X-Tenant-Id
+      schema: { type: string, default: default }
+      description: Идентификатор магазина.
+    AgentQuoteId:
+      in: path
+      name: quote_id
+      required: true
+      schema: { type: string }
+    AgentPurchaseIdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 255, pattern: '\S' }
+      description: Ключ запроса покупки. Идентификатор расчёта определяет единственный заказ и платёж.
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      schema:
+        type: string
+        maxLength: 64
+      description: Reuse to deduplicate writes within 72h
+    CartId:
+      in: query
+      name: cart_id
+      required: false
+      schema:
+        type: string
+      description: >-
+        Явный идентификатор корзины. Если не указан — сервер определяет корзину
+        по cookie гостя/пользователя (обратная совместимость).
+  schemas:
+    StorefrontOrderPayment:
+      type: object
+      required: [order_id, payment_id, payment_status, amount, currency, reservation_state, next_action]
+      properties:
+        order_id: { type: string }
+        payment_id: { type: string, nullable: true }
+        payment_status:
+          type: string
+          enum: [not_started, unavailable, reconciliation_required, created, pending, requires_action, succeeded, failed, cancelled, refunded]
+        amount: { type: string, description: Сумма в десятичной записи }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        reservation_state:
+          type: string
+          enum: [held, expired, consumed, released]
+        next_action:
+          type: object
+          nullable: true
+          required: [type, redirect_url]
+          properties:
+            type: { type: string, enum: [redirect] }
+            redirect_url: { type: string, format: uri }
+    OrderCreateRequest:
+      type: object
+      required: [items]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        status: { type: string, default: new, maxLength: 32, description: Для интеграции и on-prem }
+        channel: { type: string, maxLength: 32, description: Для интеграции и on-prem }
+        total: { type: number, minimum: 0, description: Для интеграции и on-prem }
+        guest_email: { type: string, maxLength: 255 }
+        guest_phone: { type: string, maxLength: 20 }
+        shipping_address_id: { type: integer, minimum: 1 }
+        shipping:
+          type: object
+          required: [address]
+          properties:
+            address:
+              type: object
+              required: [display]
+              properties:
+                display: { type: string, minLength: 1, maxLength: 2048 }
+            meta: { type: object, additionalProperties: true }
+        sale_terms_acceptance: { $ref: '#/components/schemas/SaleTermsAcceptance' }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [offer_id, qty]
+            properties:
+              offer_id: { type: string, minLength: 1, maxLength: 64 }
+              qty: { type: number, minimum: 0, exclusiveMinimum: true, maximum: 999999 }
+              price: { type: number, minimum: 0, description: Для интеграции и on-prem }
+    OrderCreated:
+      type: object
+      required: [id, status, channel, total, user_id, guest_email, guest_phone, shipping_address_id, created_at, items]
+      properties:
+        id: { type: string }
+        status: { type: string }
+        channel: { type: string, nullable: true }
+        total: { type: number, nullable: true }
+        currency: { type: string, nullable: true }
+        user_id: { type: string, nullable: true }
+        guest_email: { type: string, nullable: true }
+        guest_phone: { type: string, nullable: true }
+        shipping_address_id: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+        items:
+          type: array
+          items: { type: object, additionalProperties: true }
+    SaleTermsAcceptance:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: string, minLength: 1, maxLength: 100 }
+        tenantId: { type: string, minLength: 1 }
+    AgentCommerceError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            trace_id: { type: string, nullable: true }
+            details: { type: object, additionalProperties: true }
+        detail:
+          type: array
+          description: Ошибки валидации запроса при validation_error.
+          items: { type: object, additionalProperties: true }
+    AgentGrant:
+      type: object
+      required: [id, agent_token, tenant_id, expires_at]
+      properties:
+        id: { type: string }
+        agent_token: { type: string }
+        tenant_id: { type: string }
+        expires_at: { type: string, format: date-time }
+    AgentGrantRequest:
+      type: object
+      additionalProperties: false
+      description: Передайте сумму и валюту вместе. Лимит применяется к одному расчёту.
+      properties:
+        max_amount:
+          oneOf:
+            - { type: string, pattern: '^[0-9]{1,10}(\.[0-9]{1,2})?$' }
+            - { type: number, minimum: 0, maximum: 9999999999.99 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+    AgentQuoteRequest:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [qty]
+            anyOf:
+              - required: [offer_id]
+                properties:
+                  offer_id: { type: string }
+              - required: [sku]
+                properties:
+                  sku: { type: string }
+            properties:
+              offer_id: { type: string, nullable: true, minLength: 1, maxLength: 64 }
+              sku: { type: string, nullable: true, minLength: 1, maxLength: 128 }
+              qty:
+                description: Больше нуля, до 999999 включительно, не более трёх знаков после запятой.
+                oneOf:
+                  - { type: number, minimum: 0, exclusiveMinimum: true, maximum: 999999, multipleOf: 0.001 }
+                  - { type: string, example: '2.5' }
+            description: Нужен offer_id или SKU. Если указаны оба, они должны обозначать один вариант.
+        fulfillment_method: { type: string, enum: [pickup], default: pickup }
+    AgentQuote:
+      type: object
+      required: [id, tenant_id, buyer_id, expires_at, status, confirmed_at, items, fulfillment_method, currency, subtotal, discount, delivery, fees, total]
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        buyer_id: { type: integer }
+        expires_at: { type: string, format: date-time }
+        status: { type: string, enum: [pending, confirmed] }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+        fulfillment_method: { type: string, enum: [pickup] }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        items:
+          type: array
+          items:
+            type: object
+            required: [offer_id, sku, qty, unit_price, total]
+            properties:
+              offer_id: { type: string }
+              sku: { type: string }
+              qty: { type: string, example: '2' }
+              unit_price: { type: string, example: '19.99' }
+              total: { type: string, example: '39.98' }
+        subtotal: { type: string, example: '39.98' }
+        discount: { type: string, example: '0.00' }
+        delivery: { type: string, example: '0.00' }
+        fees: { type: string, example: '0.00' }
+        total: { type: string, example: '39.98' }
+    AgentPurchase:
+      type: object
+      required: [order_id, payment_id, payment_status, next_action]
+      properties:
+        order_id: { type: string }
+        payment_id: { type: string }
+        payment_status:
+          type: string
+          enum: [created, pending, requires_action, succeeded, failed, cancelled, refunded]
+        next_action:
+          type: object
+          nullable: true
+          description: Действие провайдера при наличии. Для завершённого платежа возвращается null.
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, enum: [redirect, client_secret] }
+            redirect_url: { type: string, nullable: true }
+            client_secret: { type: string, nullable: true }
+    BuyerOrderSummary:
+      type: object
+      required: [id, status, total, created_at, updated_at, payment_status, currency]
+      properties:
+        id: { type: string }
+        status: { type: string }
+        total: { type: number, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        payment_status: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+    BuyerOrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/BuyerOrderSummary'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [offer_id, qty, price]
+                properties:
+                  offer_id: { type: string }
+                  qty: { type: number }
+                  price: { type: number, nullable: true }
+    Cart:
+      $ref: '../schemas/dto/cart.yaml'
+    CartItem:
+      $ref: '../schemas/dto/cart_item.yaml'
+    Product:
+      $ref: '../schemas/dto/product.yaml'
+    ProductDetail:
+      allOf:
+        - $ref: '#/components/schemas/ProductPublic'
+        - type: object
+          properties:
+            description_md: { type: string, nullable: true }
+            description_html: { type: string, nullable: true }
+            images:
+              type: array
+              items: { type: string }
+            offers:
+              type: array
+              items: { $ref: '#/components/schemas/OfferPublic' }
+    Offer:
+      $ref: '../schemas/dto/offer.yaml'
+    ProductPublic:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        external_id: { type: string, nullable: true }
+        title: { type: string }
+        category: { type: string, nullable: true }
+        primary_category_path: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        min_price:
+          type: object
+          nullable: true
+          required: [amount, currency]
+          properties:
+            amount: { type: number }
+            currency: { type: string }
+        primary_image_url: { type: string, nullable: true }
+        attributes: { type: object, nullable: true, additionalProperties: true }
+    OfferPublic:
+      $ref: '../schemas/dto/offer_public.yaml'
+    Review:
+      $ref: '../schemas/dto/review.yaml'
+    ReviewsSummary:
+      $ref: '../schemas/dto/reviews_summary.yaml'
+    Money:
+      $ref: '../schemas/dto/money.yaml'
+    AttributeDefinition:
+      $ref: '../schemas/dto/attribute_definition.yaml'
+    ProductType:
+      $ref: '../schemas/dto/product_type.yaml'
+    FacetBucket:
+      $ref: '../schemas/dto/facet_bucket.yaml'
+    FacetsResponse:
+      type: object
+      required: [facets, total_offers]
+      properties:
+        facets:
+          type: object
+          description: Словарь бакетов по коду фасета
+          additionalProperties:
+            type: array
+            items: { $ref: '#/components/schemas/FacetBucket' }
+        total_offers:
+          type: integer
+          description: Число вариантов в выборке
+    Category:
+      $ref: '../schemas/dto/category.yaml'
+    CategoryTreeNode:
+      type: object
+      description: Рекурсивный узел дерева категорий
+      properties:
+        category: { $ref: '#/components/schemas/Category' }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/CategoryTreeNode' }
+    MediaUploadRequest:
+      type: object
+      required: [filename, content_type]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+    MediaUploadResponse:
+      type: object
+      required: [upload_url, expires_in, public_url]
+      properties:
+        upload_url: { type: string, format: uri }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+        expires_in: { type: integer, description: seconds until expiration }
+        public_url: { type: string, format: uri }
+    Price:
+      $ref: '../schemas/dto/price.yaml'
+    Stock:
+      $ref: '../schemas/dto/stock.yaml'
+    OrderItem:
+      $ref: '../schemas/dto/order_item.yaml'
+    Order:
+      $ref: '../schemas/dto/order.yaml'
+    Channel:
+      $ref: '../schemas/dto/channel.yaml'
+    BatchResult:
+      $ref: '../schemas/dto/batch_result.yaml'
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+            trace_id: { type: string }
+    Profile:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        roles:
+          type: array
+          items: { type: string }
+    SignupRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        # Для потока OTP пароль не обязателен. Если AUTH_MODE=password — обязателен.
+        password: { type: string, minLength: 8, description: 'Опционально при OTP' }
+    ConfirmRequest:
+      type: object
+      required: [email, code]
+      properties:
+        email: { type: string, format: email }
+        code: { type: string, minLength: 4, maxLength: 4 }
+    LoginRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        # В режиме OTP-first пароль не передаётся: вход завершается через /auth/confirm.
+        password: { type: string, description: 'Опционально при OTP' }
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    ResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    ResetConfirm:
+      type: object
+      required: [email, code, new_password]
+      properties:
+        email: { type: string, format: email }
+        code: { type: string }
+        new_password: { type: string, minLength: 8 }
+    TokenResponse:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, description: 'TTL access токена в секундах (по умолчанию 1800)' }
+        token_type: { type: string, example: Bearer }
+    AuthConfig:
+      type: object
+      properties:
+        auth_mode:
+          type: string
+          enum: [otp, password]
+          description: Режим входа по email (OTP-first или пароль)
+        oauth_providers:
+          type: array
+          items: { type: string, enum: [google, vk] }
+          description: Доступные OAuth-провайдеры
+        access_ttl_seconds:
+          type: integer
+          example: 1800
+          description: Рекомендованный TTL access токена для UI
+        refresh_ttl_seconds:
+          type: integer
+          example: 2592000
+          description: TTL refresh токена
+        otp_length:
+          type: integer
+          example: 4
+          description: Длина одноразового кода подтверждения (OTP)
+    PaymentIntent:
+      type: object
+      properties:
+        id: { type: string }
+        order_id: { type: string }
+        amount: { type: number, format: decimal }
+        currency: { type: string, example: RUB }
+        provider: { type: string, example: dev }
+        provider_intent_id: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [created, pending, requires_action, succeeded, failed, cancelled, refunded]
+        next_action: { $ref: '#/components/schemas/NextAction' }
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+      required: [id, order_id, amount, currency, status, created_at, updated_at]
+    PaymentIntentCreate:
+      type: object
+      required: [order_id, amount, currency]
+      properties:
+        order_id: { type: string }
+        amount: { type: number, format: decimal, minimum: 0.01 }
+        currency: { type: string, example: RUB }
+        provider: { type: string, example: dev, description: 'Опционально: выбрать провайдера' }
+        metadata:
+          type: object
+          additionalProperties: true
+    NextAction:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [redirect, client_secret]
+        redirect_url: { type: string, format: uri, nullable: true }
+        client_secret: { type: string, nullable: true }
+    PaymentRefund:
+      type: object
+      properties:
+        id: { type: string }
+        payment_id: { type: string }
+        amount: { type: number, format: decimal }
+        status:
+          type: string
+          enum: [created, pending, succeeded, failed]
+        provider_refund_id: { type: string, nullable: true }
+        payload:
+          type: object
+          additionalProperties: true
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+      required: [id, payment_id, amount, status, created_at, updated_at]
+    PaymentRefundCreate:
+      type: object
+      required: [payment_id, amount]
+      properties:
+        payment_id: { type: string }
+        amount: { type: number, format: decimal, minimum: 0.01 }
+    Address:
+      type: object
+      properties:
+        display: { type: string, description: Полная строка адреса для отображения }
+        country: { type: string, description: ISO‑код страны, example: RU }
+        postal_code: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        street: { type: string, nullable: true }
+        house: { type: string, nullable: true }
+        block: { type: string, nullable: true, description: Корпус/строение }
+        apartment: { type: string, nullable: true }
+        meta:
+          type: object
+          additionalProperties: true
+          description: "Произвольные тех. поля (например: fias_id, kladr_id, geo_lat, geo_lon)"
+      required: [display]
+    UserAddress:
+      allOf:
+        - $ref: '#/components/schemas/Address'
+        - type: object
+          properties:
+            id: { type: string }
+            is_default: { type: boolean, default: false }
+            last_used_at: { type: string, format: date-time, nullable: true }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    UserAddressCreate:
+      allOf:
+        - $ref: '#/components/schemas/Address'
+        - type: object
+          properties:
+            is_default: { type: boolean, default: false }
+    UserAddressUpdate:
+      type: object
+      properties:
+        display: { type: string }
+        country: { type: string }
+        postal_code: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        street: { type: string, nullable: true }
+        house: { type: string, nullable: true }
+        block: { type: string, nullable: true }
+        apartment: { type: string, nullable: true }
+        meta:
+          type: object
+          additionalProperties: true
+        is_default: { type: boolean }
+    AddressAutocompleteConfig:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          example: true
+          description: Включены ли подсказки адреса на витрине
+        provider:
+          type: string
+          enum: [dadata]
+          example: dadata
+          description: Провайдер подсказок адреса (для РФ — DaData)
+        country:
+          type: string
+          example: RU
+          description: Страна по умолчанию (ISO‑код)
+    AddressSuggestion:
+      type: object
+      properties:
+        display: { type: string, description: Отображаемая строка адреса }
+        country: { type: string, description: ISO‑код страны, example: RU }
+        postal_code: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        street: { type: string, nullable: true }
+        house: { type: string, nullable: true }
+        block: { type: string, nullable: true, description: Корпус/строение }
+        apartment: { type: string, nullable: true }
+        fias_id: { type: string, nullable: true }
+        kladr_id: { type: string, nullable: true }
+        geo_lat: { type: number, format: float, nullable: true }
+        geo_lon: { type: number, format: float, nullable: true }

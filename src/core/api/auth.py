@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
+import re
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional  # noqa: F401 - kept for forward compatibility
 
 import secrets
 
+from argon2 import PasswordHasher, Type
+from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, HTTPException, Header, Request, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, constr
@@ -20,6 +24,7 @@ from ..repositories.email_otps import EmailOtpsRepository
 from ..repositories.refresh_tokens import RefreshTokensRepository
 from ..repositories.access_tokens import AccessTokensRepository
 from .health import Counter, _registry  # reuse prometheus registry
+from ..mw.tenant import get_tenant_id, integration_access_mode
 from ..repositories.email_outbox import EmailOutboxRepository
 from ..services.email_templates import render_signup_verification, render_password_reset
 from ..services.email_sender import EmailSender
@@ -86,7 +91,9 @@ def _issue_tokens(s: Session, user_id: int, request: Request) -> TokenResponse:
     )
 
 
-def _send_otp_email_sync(email_id: int, to_email: str, subject: str, body: str, timeout: int = 3) -> None:
+def _send_otp_email_sync(
+    email_id: int, to_email: str, subject: str, body: str, timeout: int = 3, tenant_id: str | None = None,
+) -> None:
     """
     Фоновая функция для синхронной отправки OTP письма.
     Запускается в отдельном потоке, чтобы не блокировать основной поток ответа.
@@ -102,7 +109,7 @@ def _send_otp_email_sync(email_id: int, to_email: str, subject: str, body: str, 
         
         if success:
             # Помечаем как отправленное
-            with session_scope() as s:
+            with session_scope(tenant_id=tenant_id) as s:
                 email_outbox = EmailOutboxRepository(s)
                 email_outbox.mark_as_sent(email_id)
                 s.commit()
@@ -111,9 +118,30 @@ def _send_otp_email_sync(email_id: int, to_email: str, subject: str, body: str, 
         pass
 
 
+_password_hasher = PasswordHasher(type=Type.ID)
+
+
 def _hash_password(pw: str) -> str:
+    return _password_hasher.hash(pw)
+
+
+def _verify_password(pw: str, stored_hash: str | None) -> bool:
+    if not stored_hash:
+        return False
+    if stored_hash.startswith("$argon2id$"):
+        try:
+            return _password_hasher.verify(stored_hash, pw)
+        except (InvalidHashError, VerificationError, UnicodeEncodeError):
+            return False
+
+    if not re.fullmatch(r"[0-9a-f]{64}", stored_hash):
+        return False
     salt = os.getenv("AUTH_PW_SALT", "dev-salt")
-    return hashlib.sha256((salt + ":" + pw).encode("utf-8")).hexdigest()
+    try:
+        legacy_hash = hashlib.sha256((salt + ":" + pw).encode("utf-8")).hexdigest()
+    except UnicodeEncodeError:
+        return False
+    return hmac.compare_digest(legacy_hash, stored_hash)
 
 
 def _merge_guest_cart_to_user(s: Session, user_id: int, guest_token: str) -> None:
@@ -318,7 +346,10 @@ def signup(
         # Запускаем в отдельном потоке, чтобы не блокировать ответ
         thread = threading.Thread(
             target=_send_otp_email_sync,
-            args=(email_id, str(req.email), tpl["subject"], tpl["body"], 3),
+            args=(
+                email_id, str(req.email), tpl["subject"], tpl["body"], 3,
+                get_tenant_id() if integration_access_mode() == "saas" else None,
+            ),
             daemon=True,
         )
         thread.start()
@@ -438,10 +469,21 @@ def login(req: LoginRequest, request: Request):
 
         elif req.password:
             # Аутентификация по паролю
-            if not user.get("password_hash") or _hash_password(
-                req.password
-            ) != user.get("password_hash"):
+            stored_hash = user["password_hash"]
+            if not _verify_password(req.password, stored_hash):
                 raise HTTPException(status_code=401, detail="invalid_credentials")
+            if not stored_hash.startswith("$argon2id$"):
+                user_id = int(user["id"])
+                upgraded = users.update_password_if_current(
+                    user_id, stored_hash, _hash_password(req.password)
+                )
+                if not upgraded:
+                    # A concurrent login or password change wrote a newer hash.
+                    current_user = users.get_by_id(user_id)
+                    if not current_user or not _verify_password(
+                        req.password, current_user["password_hash"]
+                    ):
+                        raise HTTPException(status_code=401, detail="invalid_credentials")
         else:
             raise HTTPException(status_code=400, detail="password_or_otp_required")
 
@@ -545,7 +587,10 @@ def password_reset_start(
         # Запускаем в отдельном потоке, чтобы не блокировать ответ
         thread = threading.Thread(
             target=_send_otp_email_sync,
-            args=(email_id, str(req.email), tpl["subject"], tpl["body"], 3),
+            args=(
+                email_id, str(req.email), tpl["subject"], tpl["body"], 3,
+                get_tenant_id() if integration_access_mode() == "saas" else None,
+            ),
             daemon=True,
         )
         thread.start()
@@ -571,15 +616,7 @@ def password_reset_confirm(req: ResetConfirmRequest):
         if not rec:
             return {"status": "invalid"}
         repo.consume(int(rec["id"]))
-        # save new password
-        from sqlalchemy import MetaData, Table, update
-
-        t = Table("users", MetaData(), autoload_with=s.bind)
-        s.execute(
-            update(t)
-            .where(t.c.id == int(u["id"]))
-            .values(password_hash=_hash_password(req.new_password))
-        )
+        users.update_password(int(u["id"]), _hash_password(req.new_password))
         s.commit()
         return {"status": "ok"}
 

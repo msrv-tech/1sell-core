@@ -1,0 +1,10 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Money
+type: object
+properties:
+  amount: { type: number, description: "Сумма" }
+  currency: { type: string, default: RUB, description: "Код валюты ISO" }
+required: [amount, currency]
+example:
+  amount: 1999
+  currency: RUB

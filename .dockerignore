@@ -3,5 +3,10 @@ contracts/**
 **/*.pyc
 .git
 .gitignore
+.agents
+.aws
+.codex
 .env
+.env.*
+!.env.example
 

@@ -1,26 +1,89 @@
 from __future__ import annotations
 
+import hmac
+import os
 import secrets
+from datetime import datetime, timezone
+from html import escape
 from typing import List, Optional
 from urllib.parse import urlencode
-from datetime import datetime, timezone
 
-import os
-from fastapi import APIRouter, Form
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.security import HTTPBasic
+from pydantic import EmailStr
 
 from .db import session_scope
 from .repositories.api_keys import ApiKeysRepository
 from .repositories.tenants import TenantsRepository
+from .mw.tenant import integration_access_mode
+from .services import seller_memberships as sellers
 
 
 _SHOW_INTERNAL = os.getenv("DOCS_INTERNAL", "0") == "1"
-router = APIRouter(include_in_schema=_SHOW_INTERNAL)
+_basic = HTTPBasic(auto_error=False, realm="Core operator")
+_demo_secret = secrets.token_bytes(32)
+
+
+def _demo_mode() -> bool:
+    return os.getenv("ENV") in {"dev", "test"}
+
+
+async def _operator_secret(request: Request) -> bytes:
+    request.state.operator_panel = True
+    if _demo_mode():
+        return _demo_secret
+
+    password = os.getenv("CORE_OPERATOR_PASSWORD")
+    if not password or not password.strip():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    credentials = await _basic(request)
+    if (
+        credentials is None
+        or credentials.username != "operator"
+        or not secrets.compare_digest(credentials.password.encode(), password.encode())
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Operator credentials required",
+            headers={"WWW-Authenticate": 'Basic realm="Core operator"'},
+        )
+    return password.encode()
+
+
+def _csrf_token(secret: bytes) -> str:
+    return hmac.digest(secret, b"core-operator-csrf", "sha256").hex()
+
+
+def _csrf_field(secret: bytes) -> str:
+    return f"<input type='hidden' name='csrf_token' value='{_csrf_token(secret)}'/>"
+
+
+def _verify_csrf(
+    request: Request,
+    csrf_token: str = Form(default=""),
+    secret: bytes = Depends(_operator_secret),
+) -> None:
+    # Preserve direct HTTP calls in the synthetic test environment.
+    if os.getenv("ENV") == "test" and not csrf_token and not any(
+        name in request.headers for name in ("origin", "referer", "sec-fetch-site")
+    ):
+        return
+    if not secrets.compare_digest(csrf_token.encode(), _csrf_token(secret).encode()):
+        raise HTTPException(status_code=403, detail="Invalid operator form token")
+
+
+def _key_reference(key: str, secret: bytes) -> str:
+    return hmac.digest(secret, b"core-operator-key:" + key.encode(), "sha256").hex()
+
+
+router = APIRouter(include_in_schema=_SHOW_INTERNAL, dependencies=[Depends(_operator_secret)])
 
 
 @router.get("/admin", response_class=HTMLResponse)
 def admin_index() -> str:
-    # Простой read-only скелет админки без зависимостей от шаблонизаторов
+    webhooks_link = "<li><a href='/admin/webhooks'>Webhooks</a></li>" if _demo_mode() else ""
     return (
         "<!doctype html>"
         "<html><head><meta charset='utf-8'><title>Admin portal</title>"
@@ -34,7 +97,8 @@ def admin_index() -> str:
         "<li><a href='/healthz'>/healthz</a></li>"
         "<li><a href='/readyz'>/readyz</a></li>"
         "<li><a href='/admin/keys'>API Keys</a></li>"
-        "<li><a href='/admin/webhooks'>Webhooks</a></li>"
+        "<li><a href='/admin/tenants'>Tenants</a></li>"
+        f"{webhooks_link}"
         "<li><a href='/admin/audit'>Audit Logs</a></li>"
         "</ul>"
         "</body></html>"
@@ -42,22 +106,23 @@ def admin_index() -> str:
 
 
 @router.get("/admin/keys", response_class=HTMLResponse)
-def admin_keys() -> str:
+def admin_keys(secret: bytes = Depends(_operator_secret)) -> str:
     with session_scope() as s:
         repo = ApiKeysRepository(s)
         keys: List[dict] = repo.list_all()
         tenants = TenantsRepository(s).list_all()
+    csrf = _csrf_field(secret)
     rows = "".join(
-        f"<tr><td>{k['key']}</td><td>{k['role']}</td><td>{k.get('tenant_id') or ''}</td><td>{'yes' if k['enabled'] else 'no'}</td>"
-        f"<td><form method='post' action='/admin/keys/disable'><input type='hidden' name='key' value='{k['key']}'/>"
+        f"<tr><td>{escape(k['key']) if _demo_mode() else '••••'}</td><td>{escape(k['role'])}</td><td>{escape(k.get('tenant_id') or '')}</td><td>{'yes' if k['enabled'] else 'no'}</td>"
+        f"<td><form method='post' action='/admin/keys/disable'><input type='hidden' name='key' value='{_key_reference(k['key'], secret)}'/>{csrf}"
         f"<button {'disabled' if not k['enabled'] else ''}>Disable</button></form></td></tr>"
         for k in keys
     )
-    tenant_options = "".join(f"<option value='{t['id']}'>{t['id']}</option>" for t in tenants)
+    tenant_options = "".join(f"<option value='{escape(t['id'])}'>{escape(t['id'])}</option>" for t in tenants)
     return (
         "<!doctype html><html><head><meta charset='utf-8'><title>API Keys</title></head><body>"
         "<h1>API Keys</h1>"
-        "<form method='post' action='/admin/keys/create'>"
+        f"<form method='post' action='/admin/keys/create'>{csrf}"
         "Role: <select name='role'><option>read</option><option>write</option><option>readwrite</option></select>"
         " Tenant: <select name='tenant_id'><option value=''>-</option>" + tenant_options + "</select>"
         "<button>Create</button></form>"
@@ -68,21 +133,37 @@ def admin_keys() -> str:
     )
 
 
-@router.post("/admin/keys/create")
+@router.post("/admin/keys/create", dependencies=[Depends(_verify_csrf)])
 def admin_keys_create(role: str = Form(...), tenant_id: str = Form(default="")):
     key = secrets.token_urlsafe(24)
     with session_scope() as s:
+        if integration_access_mode() == "saas":
+            if role not in {"read", "write", "readwrite"}:
+                raise HTTPException(status_code=422, detail="invalid_role")
+            if not tenant_id or not TenantsRepository(s).is_enabled(tenant_id):
+                raise HTTPException(status_code=422, detail="active_tenant_required")
         repo = ApiKeysRepository(s)
         repo.create(key, role, tenant_id or None)
         s.commit()
-    return RedirectResponse(url="/admin/keys", status_code=303)
+    if _demo_mode():
+        return RedirectResponse(url="/admin/keys", status_code=303)
+    return HTMLResponse(
+        "<!doctype html><meta charset='utf-8'><title>API key created</title>"
+        f"<h1>API key created</h1><p><code>{escape(key)}</code></p>"
+        "<p><a href='/admin/keys'>Back to API Keys</a></p>"
+    )
 
 
-@router.post("/admin/keys/disable")
-def admin_keys_disable(key: str = Form(...)):
+@router.post("/admin/keys/disable", dependencies=[Depends(_verify_csrf)])
+def admin_keys_disable(key: str = Form(...), secret: bytes = Depends(_operator_secret)):
     with session_scope() as s:
         repo = ApiKeysRepository(s)
-        repo.set_enabled(key, False)
+        for entry in repo.list_all():
+            if secrets.compare_digest(_key_reference(entry["key"], secret).encode(), key.encode()):
+                repo.set_enabled(entry["key"], False)
+                break
+        else:
+            raise HTTPException(status_code=404, detail="API key not found")
         s.commit()
     return RedirectResponse(url="/admin/keys", status_code=303)
 
@@ -140,7 +221,7 @@ def admin_audit(
     rows = rows[:limit]
 
     def safe(v):
-        return "" if v is None else str(v)
+        return "" if v is None else escape(str(v))
 
     body_rows = "".join(
         f"<tr><td>{safe(r['created_at'])}</td><td>{safe(r['level'])}</td><td>{safe(r['status'])}</td><td>{safe(r['path'])}</td><td>{safe(r['trace_id'])}</td></tr>"
@@ -168,20 +249,20 @@ def admin_audit(
         "<!doctype html><html><head><meta charset='utf-8'><title>Audit Logs</title></head><body>"
         "<h1>Audit Logs</h1>"
         "<form method='get' action='/admin/audit'>"
-        "Level: <input name='level' value='" + (level or "") + "'/> "
+        "Level: <input name='level' value='" + escape(level or "") + "'/> "
         "Status: <input name='status' value='" + (str(status) if status is not None else "") + "'/> "
-        "Path: <input name='path' value='" + (path or "") + "'/> "
-        "Since: <input name='since' placeholder='YYYY-MM-DDTHH:MM:SSZ' value='" + (since or "") + "'/> "
-        "Until: <input name='until' placeholder='YYYY-MM-DDTHH:MM:SSZ' value='" + (until or "") + "'/> "
+        "Path: <input name='path' value='" + escape(path or "") + "'/> "
+        "Since: <input name='since' placeholder='YYYY-MM-DDTHH:MM:SSZ' value='" + escape(since or "") + "'/> "
+        "Until: <input name='until' placeholder='YYYY-MM-DDTHH:MM:SSZ' value='" + escape(until or "") + "'/> "
         "Limit: <input name='limit' size='3' value='" + str(limit) + "'/> "
         "<button>Filter</button> <a href='/admin/audit'>Reset</a> "
-        f"<a href='{export_link}'>Export CSV</a>"
+        f"<a href='{escape(export_link)}'>Export CSV</a>"
         "</form>"
         "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Time</th><th>Level</th><th>Status</th><th>Path</th><th>Trace</th></tr></thead>"
         f"<tbody>{body_rows}</tbody></table>"
         f"<p>Page {page}"
-        + (f" · <a href='{prev_link}'>Prev</a>" if prev_link else "")
-        + (f" · <a href='{next_link}'>Next</a>" if next_link else "")
+        + (f" · <a href='{escape(prev_link)}'>Prev</a>" if prev_link else "")
+        + (f" · <a href='{escape(next_link)}'>Next</a>" if next_link else "")
         + "</p>"
         "<p><a href='/admin/audit/report'>Report</a> · <a href='/admin'>Back</a></p>"
         "</body></html>"
@@ -191,23 +272,24 @@ def admin_audit(
 
 @router.get("/admin/webhooks", response_class=HTMLResponse)
 def admin_webhooks(channel: str | None = None, payload: str | None = None) -> str:
-    # Простая страница отладки: показывает текущие секреты (замаскировано) и позволяет сгенерировать подпись
-    import os
+    if not _demo_mode():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    # Страница отладки показывает настроенные каналы и позволяет сгенерировать подпись
     from hashlib import sha256
-    import hmac
-    from .api.webhooks import _load_channel_secrets
+    from .api.webhooks import _load_channel_secrets, _resolve_secret
 
     secrets_map = _load_channel_secrets()
-    # Добавляем общий секрет как fallback
-    common_secret = os.getenv("WEBHOOK_SECRET", "dev-secret")
     html_rows = "".join(
-        f"<tr><td>{c}</td><td>{s[:2]}***</td></tr>" for c, s in secrets_map.items()
+        f"<tr><td>{escape(channel_name)}</td><td>***</td></tr>"
+        for channel_name, secret in secrets_map.items() if secret
     ) or "<tr><td colspan='2'>(none)</td></tr>"
 
     signature = ""
     if channel and payload is not None:
-        secret = secrets_map.get(channel) or common_secret
-        signature = hmac.new(secret.encode("utf-8"), msg=payload.encode("utf-8"), digestmod=sha256).hexdigest()
+        secret = _resolve_secret(channel)
+        if secret is not None:
+            signature = hmac.new(secret.encode("utf-8"), msg=payload.encode("utf-8"), digestmod=sha256).hexdigest()
 
     return (
         "<!doctype html><html><head><meta charset='utf-8'><title>Webhooks Debug</title></head><body>"
@@ -217,8 +299,8 @@ def admin_webhooks(channel: str | None = None, payload: str | None = None) -> st
         f"<tbody>{html_rows}</tbody></table>"
         "<h2>Sign payload</h2>"
         "<form method='get' action='/admin/webhooks'>"
-        "Channel: <input name='channel' value='" + (channel or "") + "'/> "
-        "Payload: <input name='payload' value='" + (payload or "") + "' size='60'/> "
+        "Channel: <input name='channel' value='" + escape(channel or "") + "'/> "
+        "Payload: <input name='payload' value='" + escape(payload or "") + "' size='60'/> "
         "<button>Sign</button>"
         "</form>"
         f"<p>Signature: <code>{signature}</code></p>"
@@ -315,16 +397,20 @@ def admin_audit_export(
 
 
 @router.get("/admin/tenants", response_class=HTMLResponse)
-def admin_tenants() -> str:
+def admin_tenants(secret: bytes = Depends(_operator_secret)) -> str:
     with session_scope() as s:
         tenants = TenantsRepository(s).list_all()
     rows = "".join(
-        f"<tr><td>{t['id']}</td><td>{t['name']}</td><td>{'yes' if t['enabled'] else 'no'}</td></tr>" for t in tenants
+        f"<tr><td>{escape(t['id'])}</td><td>{escape(t['name'])}</td><td>{'yes' if t['enabled'] else 'no'}</td></tr>" for t in tenants
     )
     return (
         "<!doctype html><html><head><meta charset='utf-8'><title>Tenants</title></head><body>"
         "<h1>Tenants</h1>"
-        "<form method='post' action='/admin/tenants/create'>ID: <input name='id'/> Name: <input name='name'/> <button>Create</button></form>"
+        f"<form method='post' action='/admin/tenants/create'>{_csrf_field(secret)}ID: <input name='id'/> Name: <input name='name'/> <button>Create</button></form>"
+        "<h2>Invite first shop owner</h2>"
+        f"<form method='post' action='/admin/seller/invitations'>{_csrf_field(secret)}"
+        "Tenant: <input name='tenant_id' required maxlength='128'/> "
+        "Email: <input name='email' type='email' required/> <button>Issue invitation</button></form>"
         "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>ID</th><th>Name</th><th>Enabled</th></tr></thead>"
         f"<tbody>{rows}</tbody></table>"
         "<p><a href='/admin'>Back</a></p>"
@@ -332,7 +418,7 @@ def admin_tenants() -> str:
     )
 
 
-@router.post("/admin/tenants/create")
+@router.post("/admin/tenants/create", dependencies=[Depends(_verify_csrf)])
 def admin_tenants_create(id: str = Form(...), name: str = Form(...)):
     with session_scope() as s:
         TenantsRepository(s).create(id, name)
@@ -340,3 +426,14 @@ def admin_tenants_create(id: str = Form(...), name: str = Form(...)):
     return RedirectResponse(url="/admin/tenants", status_code=303)
 
 
+
+@router.post("/admin/seller/invitations", dependencies=[Depends(_verify_csrf)], status_code=201)
+def invite_shop_owner(email: EmailStr = Form(...), tenant_id: str = Form(min_length=1, max_length=128)):
+    with session_scope(tenant_id=tenant_id) as session:
+        sellers.lock_active_shop(session, tenant_id)
+        sellers.require_no_owner(session, tenant_id)
+        return sellers.issue_invitation(session, tenant_id, email, "owner")
+
+
+# Only this router uses operator authentication. JSON APIs under /admin keep their own auth.
+OPERATOR_PATHS = frozenset(route.path for route in router.routes)

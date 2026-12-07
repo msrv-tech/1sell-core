@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import os
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .. import address_config as address_config_module  # type: ignore
+from ..db import session_scope
+from ..mw.tenant import get_tenant_id
+from .oauth_demo import demo_oauth_enabled
+from .sale_terms import SaleTermsRepository
 
 
 router = APIRouter(tags=["meta"])
@@ -24,10 +28,26 @@ class AddressAutocompleteConfig(BaseModel):
     country: str  # Страна по умолчанию (ISO-код)
 
 
+class SaleTermsConfig(BaseModel):
+    tenant_id: str
+    version: str | None = None
+    document_url: str | None = None
+
+
+@router.get("/meta/sale-terms", response_model=SaleTermsConfig)
+def get_sale_terms(response: Response) -> SaleTermsConfig:
+    tenant_id = get_tenant_id()
+    response.headers["Cache-Control"] = "no-store"
+    with session_scope() as session:
+        terms = SaleTermsRepository(session, tenant_id).current(lock=False)
+        if terms is None:
+            return SaleTermsConfig(tenant_id=tenant_id)
+        return SaleTermsConfig(tenant_id=tenant_id, version=terms.version, document_url=terms.document_url)
+
+
 def get_auth_config() -> AuthConfig:
     """Получает конфигурацию аутентификации из переменных окружения"""
     auth_mode = os.getenv("AUTH_MODE", "otp")
-    oauth_providers_str = os.getenv("OAUTH_PROVIDERS", "google,vk")
 
     # Безопасный парсинг TTL значений
     try:
@@ -40,8 +60,10 @@ def get_auth_config() -> AuthConfig:
     except (ValueError, TypeError):
         refresh_ttl = 2592000
 
-    # Парсим список OAuth провайдеров
-    oauth_providers = [p.strip() for p in oauth_providers_str.split(",") if p.strip()]
+    oauth_providers = []
+    if demo_oauth_enabled():
+        configured_providers = os.getenv("OAUTH_PROVIDERS", "google,vk")
+        oauth_providers = [p.strip() for p in configured_providers.split(",") if p.strip()]
 
     return AuthConfig(
         auth_mode=auth_mode,

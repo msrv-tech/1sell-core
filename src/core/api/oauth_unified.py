@@ -5,14 +5,19 @@ import secrets
 from urllib.parse import urlencode
 from typing import Dict, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..db import session_scope
 from ..repositories.users import UsersRepository
 from ..repositories.oauth_accounts import OAuthAccountsRepository
 
+from .oauth_demo import require_demo_oauth
 
-router = APIRouter(tags=["auth", "oauth"])
+
+router = APIRouter(
+    tags=["auth", "oauth"],
+    dependencies=[Depends(require_demo_oauth)],
+)
 
 
 def get_oauth_config(provider: str) -> Dict[str, str]:

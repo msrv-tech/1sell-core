@@ -1,0 +1,8 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: FacetBucket
+type: object
+properties:
+  value_slug: { type: string, description: "Канонический ASCII-slug значения (для фильтров/URL)" }
+  value_label_ru: { type: string, description: "Отображаемая метка (RU)" }
+  count: { type: integer, description: "Количество товаров/оферов с таким значением" }
+required: [value_slug, count]

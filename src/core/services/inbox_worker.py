@@ -1,80 +1,63 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Callable, Dict
+from typing import Callable
 
-from sqlalchemy import MetaData, Table, and_, select, update
+from sqlalchemy import MetaData, Table, select, update
 
 from ..db import session_scope
-
-
-JobHandler = Callable[[dict], None]
+from ..mw.tenant import get_tenant_id
 
 
 class InboxWorker:
-    def __init__(self, handlers: Dict[str, JobHandler]) -> None:
+    def __init__(self, handlers: dict[str, Callable[[dict], None]], *, tenant_id: str | None = None) -> None:
         self.handlers = handlers
+        self.tenant_id = get_tenant_id() if tenant_id is None else tenant_id
+        if not self.tenant_id:
+            raise ValueError("Inbox worker requires a tenant")
 
-    def _table(self, session) -> Table:  # type: ignore[override]
-        return Table("inbox_jobs", MetaData(), autoload_with=session.bind)
+    def _table(self, session) -> Table:
+        return Table("inbox_jobs", MetaData(), autoload_with=session.connection())
 
     def enqueue(self, job_type: str, payload: dict, max_attempts: int = 3) -> None:
-        with session_scope() as s:
-            t = self._table(s)
-            s.execute(t.insert().values(job_type=job_type, payload=payload, max_attempts=max_attempts))
-            s.commit()
+        with session_scope(tenant_id=self.tenant_id) as session:
+            table = self._table(session)
+            session.execute(table.insert().values(
+                tenant_id=self.tenant_id, job_type=job_type, payload=payload, max_attempts=max_attempts,
+            ))
 
     def run_once(self) -> int:
-        now = dt.datetime.utcnow()
+        now = dt.datetime.now(dt.timezone.utc)
+        with session_scope(tenant_id=self.tenant_id) as session:
+            table = self._table(session)
+            due = select(table).where(
+                table.c.tenant_id == self.tenant_id,
+                table.c.status == "pending",
+                table.c.next_run_at <= now,
+            ).order_by(table.c.id).limit(10).with_for_update(skip_locked=True).cte()
+            rows = session.execute(
+                update(table).where(table.c.id == due.c.id)
+                .values(status="processing", updated_at=now).returning(table)
+            ).mappings().all()
+
         processed = 0
-        with session_scope() as s:
-            t = self._table(s)
-            due = (
-                s.execute(
-                    select(t).where(and_(t.c.status == "pending", t.c.next_run_at <= now)).limit(10)
-                )
-                .mappings()
-                .all()
-            )
-            for row in due:
-                handler = self.handlers.get(row["job_type"], None)
-                if handler is None:
-                    s.execute(
-                        update(t)
-                        .where(t.c.id == row["id"])
-                        .values(status="failed", last_error="no_handler", updated_at=now)
-                    )
-                    continue
-                # помечаем задачу как обрабатываемую, чтобы избежать двойной обработки
-                s.execute(update(t).where(t.c.id == row["id"]).values(status="processing", updated_at=now))
-                s.commit()
+        for row in rows:
+            handler = self.handlers.get(row["job_type"])
+            if handler is None:
+                result = {"status": "failed", "last_error": "no_handler"}
+            else:
                 try:
-                    handler(dict(row["payload"]))
-                    s.execute(update(t).where(t.c.id == row["id"]).values(status="done", updated_at=now))
-                except Exception as exc:  # noqa: BLE001 - логика ретраев
+                    handler({**row["payload"], "tenant_id": self.tenant_id})
+                    result = {"status": "done"}
+                except Exception as exc:
                     attempts = row["attempts"] + 1
-                    if attempts >= row["max_attempts"]:
-                        s.execute(
-                            update(t)
-                            .where(t.c.id == row["id"]) 
-                            .values(status="failed", attempts=attempts, last_error=str(exc), updated_at=now)
-                        )
-                    else:
-                        # без задержки: следующая попытка доступна при следующем запуске воркера
-                        next_time = now
-                        s.execute(
-                            update(t)
-                            .where(t.c.id == row["id"]) 
-                            .values(
-                                status="pending",
-                                attempts=attempts,
-                                next_run_at=next_time,
-                                last_error=str(exc),
-                                updated_at=now,
-                            )
-                        )
+                    result = {
+                        "status": "failed" if attempts >= row["max_attempts"] else "pending",
+                        "attempts": attempts, "last_error": str(exc), "next_run_at": now,
+                    }
                 processed += 1
-            s.commit()
+            with session_scope(tenant_id=self.tenant_id) as session:
+                session.execute(update(table).where(
+                    table.c.id == row["id"], table.c.tenant_id == self.tenant_id,
+                ).values(updated_at=now, **result))
         return processed
-
-

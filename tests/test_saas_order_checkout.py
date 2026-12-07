@@ -1,0 +1,187 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+from sqlalchemy import text
+
+from src.core.db import session_scope
+from src.core.services.agent_stock_cleanup import cleanup_agent_stock_once
+
+from test_agent_checkout import PREFIX, checkout
+from test_checkout_stock_reservations import buy, expire, state
+
+
+ORDERS = "/api/v1/orders"
+INTENTS = "/api/v1/payments/intents"
+
+
+@pytest.fixture
+def storefront(checkout, monkeypatch):
+    client, shop, offer, marker = checkout
+    other = f"other-{shop}"
+    host, other_host = f"{shop}.example.test", f"{other}.example.test"
+    key = f"integration-{marker}"
+    monkeypatch.setenv("INTEGRATION_ACCESS_MODE", "saas")
+    monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", json.dumps({host: shop, other_host: other}))
+    monkeypatch.setenv("AGENT_PAYMENT_PROVIDER", "dev")
+    monkeypatch.delenv("AGENT_TENANT_PAYMENT_CONFIG", raising=False)
+    with session_scope() as session:
+        for tenant in (shop, other):
+            session.execute(text("INSERT INTO tenants (id, name) VALUES (:id, :id)"), {"id": tenant})
+        session.execute(text("""
+            INSERT INTO api_keys (key, role, tenant_id) VALUES (:key, 'readwrite', :shop)
+        """), {"key": key, "shop": shop})
+        session.execute(text("UPDATE stocks SET qty = 1 WHERE offer_id = :offer"), {"offer": offer})
+
+    try:
+        yield client, shop, offer, {"Host": host}, {"Host": other_host}, {
+            "Authorization": f"Bearer {key}",
+        }, f"buyer-123-{marker}"
+    finally:
+        for tenant in (shop, other):
+            with session_scope(tenant_id=tenant) as session:
+                for table in ("payments", "order_items", "orders", "store_sale_terms", "api_keys"):
+                    session.execute(text(f"DELETE FROM {table} WHERE tenant_id = :tenant"), {"tenant": tenant})
+                session.execute(text("DELETE FROM tenants WHERE id = :tenant"), {"tenant": tenant})
+
+
+def order_body(offer):
+    return {"items": [{"offer_id": offer, "qty": 1, "price": 0.01}], "total": 0.01}
+
+
+def test_guest_checkout_records_server_terms_and_replays_original_order(storefront):
+    client, shop, offer, guest, other_shop, _, _ = storefront
+    with session_scope(tenant_id=shop) as session:
+        session.execute(text("""
+            INSERT INTO store_sale_terms (tenant_id, version, document_url)
+            VALUES (:shop, 'v1', 'https://example.test/terms')
+        """), {"shop": shop})
+
+    body = {
+        **order_body(offer),
+        "status": "paid",
+        "channel": "import",
+        "guest_email": "guest@example.test",
+        "shipping": {"address": {"display": "Synthetic address"}},
+    }
+    headers = {**guest, "Idempotency-Key": "guest-checkout", "X-User-Id": "123"}
+    assert client.post(ORDERS, headers=headers, json=body).status_code == 409
+    body["sale_terms_acceptance"] = {"tenantId": shop, "version": "v1"}
+    first = client.post(ORDERS, headers=headers, json=body)
+    assert first.status_code == 201, first.text
+    result = first.json()
+    order_id = result["id"]
+    assert first.headers["X-Sale-Terms-Version"] == "v1"
+    assert (result["status"], result["channel"], result["user_id"]) == ("new", "web", None)
+    assert (result["total"], result["currency"]) == (19.99, "EUR")
+    assert result["items"] == [{"offer_id": offer, "qty": 1, "price": 19.99, "total": 19.99}]
+    assert tuple(state(order_id)) == ("held", 1, 1, shop)
+
+    with session_scope(tenant_id=shop) as session:
+        assert session.scalar(text("""
+            SELECT shipping->'address'->>'display' FROM order_deliveries
+            WHERE tenant_id = :shop AND order_id = :id
+        """), {"shop": shop, "id": order_id}) == "Synthetic address"
+        assert session.scalar(text("""
+            SELECT version FROM sale_terms_acceptances WHERE tenant_id = :shop AND order_id = :id
+        """), {"shop": shop, "id": order_id}) == "v1"
+        session.execute(text("UPDATE prices SET amount = 40, currency = 'RUB' WHERE offer_id = :offer"), {
+            "offer": offer,
+        })
+        session.execute(text("UPDATE store_sale_terms SET version = 'v2' WHERE tenant_id = :shop"), {
+            "shop": shop,
+        })
+
+    body["total"] = body["items"][0]["price"] = 2
+    repeated = client.post(ORDERS, headers=headers, json=body)
+    assert repeated.status_code == 201, repeated.text
+    assert repeated.json() == result
+    assert repeated.headers["X-Sale-Terms-Version"] == "v1"
+    assert tuple(state(order_id)) == ("held", 1, 1, shop)
+    assert client.post(ORDERS, headers=headers, json={**body, "guest_email": "other@example.test"}).status_code == 409
+    foreign = client.post(ORDERS, headers={**other_shop, "X-Tenant-Id": shop}, json=order_body(offer))
+    assert foreign.status_code == 422, foreign.text
+
+
+def test_guest_and_agent_compete_for_the_last_unit(storefront):
+    client, shop, offer, guest, _, _, buyer_token = storefront
+    buyer = {**guest, "Authorization": f"Bearer {buyer_token}"}
+    granted = client.post(f"{PREFIX}/grants", headers=buyer)
+    assert granted.status_code == 201, granted.text
+    agent = {**guest, "Authorization": f"Bearer {granted.json()['agent_token']}"}
+    quoted = client.post(f"{PREFIX}/quotes", headers=agent, json={"items": [{"offer_id": offer, "qty": 1}]})
+    assert quoted.status_code == 201, quoted.text
+    quote_url = f"{PREFIX}/quotes/{quoted.json()['id']}"
+    confirmed = client.post(f"{quote_url}/confirm", headers=buyer)
+    assert confirmed.status_code == 200, confirmed.text
+
+    barrier = Barrier(2)
+
+    def checkout_guest():
+        barrier.wait(timeout=10)
+        return client.post(ORDERS, headers=guest, json=order_body(offer))
+
+    def checkout_agent():
+        barrier.wait(timeout=10)
+        return buy(client, (quote_url, agent))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        guest_future = pool.submit(checkout_guest)
+        agent_future = pool.submit(checkout_agent)
+        ordinary, delegated = guest_future.result(), agent_future.result()
+
+    assert (ordinary.status_code, delegated.status_code) in {(201, 409), (422, 200)}, (
+        ordinary.text, delegated.text,
+    )
+    order_id = ordinary.json()["id"] if ordinary.status_code == 201 else delegated.json()["order_id"]
+    assert tuple(state(order_id)) == ("held", 1, 1, shop)
+    expire(order_id)
+    cleanup_agent_stock_once()
+    assert tuple(state(order_id)) == ("expired", 1, 1, shop)
+    next_order = client.post(ORDERS, headers=guest, json=order_body(offer))
+    assert next_order.status_code == 201, next_order.text
+
+
+def test_explicit_order_id_cannot_be_replayed_with_an_unbound_key(storefront):
+    client, shop, offer, guest, _, _, _ = storefront
+    body = {**order_body(offer), "id": f"order-{shop}"}
+    original = client.post(ORDERS, headers={**guest, "Idempotency-Key": "original"}, json=body)
+    assert original.status_code == 201, original.text
+    repeated = client.post(ORDERS, headers={**guest, "Idempotency-Key": "original"}, json=body)
+    assert repeated.status_code == 201, repeated.text
+    assert repeated.json() == original.json()
+    unbound = client.post(ORDERS, headers={**guest, "Idempotency-Key": "unbound"}, json=body)
+    assert unbound.status_code == 409, unbound.text
+
+
+@pytest.mark.parametrize(("payment_status", "reservation_state", "physical"), [
+    ("succeeded", "consumed", 0), ("cancelled", "released", 1),
+])
+def test_payment_settles_guest_stock_once(storefront, payment_status, reservation_state, physical):
+    client, shop, offer, guest, _, integration, _ = storefront
+    order = client.post(ORDERS, headers=guest, json=order_body(offer))
+    assert order.status_code == 201, order.text
+    order_id = order.json()["id"]
+    payment = client.post(INTENTS, headers=integration, json={
+        "order_id": order_id, "amount": 1, "currency": "USD",
+    })
+    assert payment.status_code == 201, payment.text
+    assert (payment.json()["amount"], payment.json()["currency"]) == (19.99, "EUR")
+    for _ in range(2):
+        notification = client.post("/api/v1/payments/webhook/dev", headers=integration, json={
+            "payment_id": payment.json()["id"], "status": payment_status,
+        })
+        assert notification.status_code == 200, notification.text
+        assert tuple(state(order_id)) == (reservation_state, 1, physical, shop)
+
+
+def test_integration_order_keeps_imported_amount(storefront):
+    client, shop, offer, _, _, integration, _ = storefront
+    order = client.post(ORDERS, headers=integration, json=order_body(offer))
+    assert order.status_code == 201, order.text
+    assert order.json()["total"] == 0.01
+    with session_scope(tenant_id=shop) as session:
+        assert session.scalar(text("""
+            SELECT state FROM agent_stock_reservations WHERE order_id = :id
+        """), {"id": order.json()["id"]}) is None

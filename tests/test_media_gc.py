@@ -10,29 +10,10 @@ from src.core.media_config import MediaBackend, media_config
 
 
 @pytest.fixture(autouse=True)
-def set_local_media_backend():
-    """Устанавливаем локальный бэкенд для тестов"""
-    original_backend = media_config.backend
-    original_base_url = media_config.base_url
-    original_local_path = media_config.local_path
-
-    media_config.backend = MediaBackend.LOCAL
-    media_config.base_url = "http://localhost:8000/media"
-    media_config.local_path = "/tmp/test_media_gc"
-    
-    # Создаем тестовую директорию
-    Path(media_config.local_path).mkdir(parents=True, exist_ok=True)
-
-    yield
-
-    # Очистка после тестов
-    import shutil
-    if Path(media_config.local_path).exists():
-        shutil.rmtree(media_config.local_path)
-
-    media_config.backend = original_backend
-    media_config.base_url = original_base_url
-    media_config.local_path = original_local_path
+def set_local_media_backend(monkeypatch, tmp_path):
+    monkeypatch.setattr(media_config, "backend", MediaBackend.LOCAL)
+    monkeypatch.setattr(media_config, "base_url", "http://localhost:8000/media")
+    monkeypatch.setattr(media_config, "local_path", str(tmp_path))
 
 
 def test_cleanup_orphaned_media_no_orphaned_files():

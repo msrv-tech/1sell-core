@@ -1,0 +1,29 @@
+type: object
+required: [offer_id, qty]
+properties:
+  offer_id:
+    type: string
+    description: "Идентификатор офера (варианта)"
+  qty:
+    type: number
+    format: decimal
+    minimum: 0.001
+    description: "Количество (может быть нецелым)"
+  price_snapshot:
+    type: object
+    description: "Снимок цены на момент добавления"
+    properties:
+      price_type:
+        type: string
+        description: "Тип цены (например, retail)"
+      amount:
+        type: number
+        format: decimal
+      currency:
+        type: string
+        example: RUB
+
+example:
+  offer_id: o-100-s
+  qty: 1
+  price_snapshot: { price_type: retail, amount: 1999, currency: RUB }

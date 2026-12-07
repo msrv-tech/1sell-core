@@ -1,0 +1,11 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Category
+type: object
+properties:
+  id: { type: string, description: "ID категории" }
+  parent_id: { type: string, nullable: true, description: "ID родительской категории" }
+  slug: { type: string, description: "Часть пути категории (латиница, -)" }
+  path: { type: string, description: "Полный путь категории (например, apparel/men/shoes)" }
+  title: { type: string, description: "Название" }
+  sort: { type: integer, description: "Сортировка" }
+required: [id, slug, path, title]

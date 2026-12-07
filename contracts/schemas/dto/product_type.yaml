@@ -1,0 +1,16 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: ProductType
+type: object
+properties:
+  id: { type: string }
+  code: { type: string }
+  title: { type: string, description: "Человекочитаемое название типа (например, Одежда)" }
+  attribute_definitions:
+    type: array
+    description: "Определения атрибутов для типа продукта"
+    items: { $ref: './attribute_definition.yaml' }
+  variant_axes:
+    type: array
+    description: "Подмножество кодов атрибутов уровня офера, задающих варианты (например, color,size)"
+    items: { type: string }
+required: [id, code, title]

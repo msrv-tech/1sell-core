@@ -11,7 +11,7 @@ router = APIRouter(tags=["dev"])  # dev-only endpoints
 
 
 def _ensure_dev() -> None:
-    if os.getenv("ENV", "dev") != "dev":
+    if os.getenv("ENV") != "dev":
         raise HTTPException(status_code=403, detail="forbidden_in_non_dev")
 
 

@@ -14,6 +14,12 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - RUN_DB_TESTS=1
       - DOCS_INTERNAL=1
+      - AGENT_PAYMENT_PROVIDER
+      - AGENT_TENANT_PAYMENT_CONFIG
+      - YOOKASSA_TEST_TENANT_ID
+      - YOOKASSA_TEST_SHOP_ID
+      - YOOKASSA_TEST_SECRET_KEY
+      - YOOKASSA_TEST_RETURN_URL
     depends_on:
       pg:
         condition: service_healthy

@@ -1,0 +1,25 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: ProductPublic
+type: object
+properties:
+  id: { type: string, description: "ID товара" }
+  title: { type: string, description: "Название" }
+  primary_category_path: { type: string, description: "Путь основной категории (apparel/men/...)" }
+  attributes: { type: object, additionalProperties: true, description: "Произвольные атрибуты на уровне продукта (например, бренд, материал)" }
+  updated_at: { type: string, format: date-time }
+  min_price:
+    $ref: './money.yaml'
+  primary_image_url:
+    type: string
+    format: uri
+    description: "Рекомендуемое изображение для карточки"
+required: [id, title]
+
+example:
+  id: p-100
+  title: T-Shirt
+  primary_category_path: apparel/men/t-shirts
+  attributes: { material: cotton }
+  updated_at: 2025-10-18T12:00:00Z
+  min_price: { amount: 1999, currency: RUB }
+  primary_image_url: https://cdn.example.com/p-100.jpg

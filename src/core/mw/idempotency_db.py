@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timedelta, timezone
-from typing import Dict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -28,10 +27,14 @@ class IdempotencyDBMiddleware(BaseHTTPMiddleware):
 
         body = await request.body()
         body_hash = hashlib.sha256(body).hexdigest()
+        tenant = func.current_setting("app.tenant_id", True)
 
         # Повторяем ответ, если запись найдена и хэш совпадает
         with session_scope() as s:
-            row = s.execute(select(_Idem.c.body_hash, _Idem.c.status_code, _Idem.c.headers, _Idem.c.content).where(_Idem.c.key == key)).first()
+            cached = select(
+                _Idem.c.body_hash, _Idem.c.status_code, _Idem.c.headers, _Idem.c.content,
+            ).where(_Idem.c.tenant_id == tenant, _Idem.c.key == key)
+            row = s.execute(cached).first()
             if row:
                 stored_hash, status_code, headers, content = row
                 if stored_hash == body_hash:
@@ -53,7 +56,8 @@ class IdempotencyDBMiddleware(BaseHTTPMiddleware):
         new_resp = Response(content=content, status_code=resp.status_code, headers=dict(resp.headers), media_type=getattr(resp, "media_type", None))
 
         expires_at = datetime.now(timezone.utc) + timedelta(hours=self.ttl_hours)
-        record: Dict = {
+        record = {
+            "tenant_id": tenant,
             "key": key,
             "body_hash": body_hash,
             "status_code": new_resp.status_code,
@@ -65,7 +69,7 @@ class IdempotencyDBMiddleware(BaseHTTPMiddleware):
             stmt = (
                 pg_insert(_Idem)
                 .values(**record)
-                .on_conflict_do_nothing(index_elements=[_Idem.c.key])
+                .on_conflict_do_nothing(index_elements=[_Idem.c.tenant_id, _Idem.c.key])
             )
             s.execute(stmt)
 
@@ -79,6 +83,7 @@ _meta = MetaData()
 _Idem = Table(
     "idempotency",
     _meta,
+    Column("tenant_id", String, primary_key=True),
     Column("key", String(128), primary_key=True),
     Column("body_hash", String(64), nullable=False),
     Column("status_code", Integer, nullable=False),

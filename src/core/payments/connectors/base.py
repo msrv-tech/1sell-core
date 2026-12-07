@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Protocol
+from decimal import Decimal
+from typing import Any, Dict, Literal, Mapping, Optional, Protocol
 
 from ..schemas import PaymentStatus, RefundStatus
 
 
 @dataclass(slots=True)
 class ConnectorIntentResult:
-    status: PaymentStatus
+    status: PaymentStatus | Literal["processing"]
     provider_intent_id: str | None = None
     client_secret: str | None = None
     next_action: Dict[str, Any] | None = None
     provider_payload: Dict[str, Any] | None = None
+    receipt_registration: str | None = None
 
 
 @dataclass(slots=True)
@@ -46,7 +48,7 @@ class PaymentConnector(Protocol):
         *,
         payment_id: str,
         order_id: str,
-        amount: float,
+        amount: Decimal | float,
         currency: str,
         metadata: Dict[str, Any],
     ) -> ConnectorIntentResult:

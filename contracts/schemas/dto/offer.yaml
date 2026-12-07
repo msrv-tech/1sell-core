@@ -1,0 +1,26 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Offer
+type: object
+properties:
+  id: { type: string, description: "Идентификатор офера (варианта)" }
+  product_id: { type: string, description: "Ссылка на товар" }
+  sku: { type: string, description: "Артикул/sku" }
+  barcode: { type: string, description: "Штрихкод" }
+  attributes: { type: object, additionalProperties: true, description: "Атрибуты уровня варианта" }
+  dimensions: { type: object, additionalProperties: true, description: "Габариты" }
+  weight: { type: number, description: "Вес" }
+  images:
+    type: array
+    description: Absolute URLs to offer images (variant gallery)
+    items: { type: string, format: uri }
+  videos:
+    type: array
+    description: External video URLs (YouTube/Vimeo/etc). Videos are not stored by us
+    items: { type: string, format: uri }
+  updated_at: { type: string, format: date-time, description: "Дата обновления" }
+required: [product_id, sku]
+example:
+  id: o-100-s
+  product_id: p-100
+  sku: p-100-s
+  attributes: { size: S }

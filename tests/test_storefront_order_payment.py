@@ -1,0 +1,204 @@
+import json
+from secrets import token_urlsafe
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from src.core.db import session_scope
+from src.core.payments.connectors.yookassa import YooKassaTestConnector
+from src.core.services.agent_stock_cleanup import cleanup_agent_stock_once
+
+from test_agent_checkout import checkout
+from test_checkout_stock_reservations import expire, state
+from test_saas_order_checkout import ORDERS, order_body, storefront
+
+
+GUEST_SESSION = "X-Guest-Order-Session"
+REDIRECT = "https://yoomoney.ru/checkout/example"
+
+
+def create_order(client, headers, offer):
+    result = client.post(ORDERS, headers=headers, json=order_body(offer))
+    assert result.status_code == 201, result.text
+    return result, f"{ORDERS}/{result.json()['id']}/checkout/payment"
+
+
+def test_only_order_owner_can_start_and_read(storefront, monkeypatch):
+    client, shop, offer, host, foreign, integration, buyer_token = storefront
+    monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", json.dumps({shop: {"provider": "dev"}}))
+    buyer = {**host, "Authorization": f"Bearer {buyer_token}"}
+    checkout_response, url = create_order(client, buyer, offer)
+    assert GUEST_SESSION not in checkout_response.headers
+
+    other_token = buyer_token.replace("buyer-123-", "buyer-456-")
+    for verb in (client.get, client.post):
+        assert verb(url, headers=host).status_code == 401
+        assert verb(url, headers={**host, **integration}).status_code == 401
+        assert verb(url, headers={**buyer, "Authorization": f"Bearer {other_token}", "X-User-Id": "123"}).status_code == 404
+        assert verb(url, headers={**buyer, **foreign, "X-Tenant-Id": shop}).status_code == 404
+        assert verb(url, headers={**buyer, "Host": "unknown.example.test"}).status_code == 404
+        expired = buyer_token.replace("buyer-123-", "expired-")
+        assert verb(url, headers={**host, "Authorization": f"Bearer {expired}"}).status_code == 401
+
+    assert client.get(url, headers=buyer).json()["payment_status"] == "not_started"
+    started = client.post(url, headers=buyer, json={"amount": "0.01", "currency": "USD", "provider": "other"})
+    assert started.status_code == 200, started.text
+    payment = started.json()
+    assert payment["amount"] == "19.99"
+    assert payment["currency"] == "EUR"
+    assert payment["payment_status"] == "requires_action"
+    assert set(payment["next_action"]) == {"type", "redirect_url"}
+    assert "no-store" in started.headers["Cache-Control"]
+    assert client.post(url, headers=buyer).json() == payment
+    assert client.get(url, headers=buyer).json() == payment
+
+    for _ in range(2):
+        notification = client.post("/api/v1/payments/webhook/dev", headers=integration, json={
+            "payment_id": payment["payment_id"], "status": "succeeded",
+        })
+        assert notification.status_code == 200, notification.text
+    assert client.get(url, headers=buyer).json() == {
+        **payment, "next_action": None, "reservation_state": "consumed", "payment_status": "succeeded",
+    }
+    assert tuple(state(payment["order_id"])) == ("consumed", 1, 0, shop)
+
+
+def test_guest_scope_and_reversible_unavailability(storefront, monkeypatch):
+    client, shop, offer, host, foreign, integration, buyer_token = storefront
+    checkout_headers = {**host, "Idempotency-Key": "guest-checkout-for-payment"}
+    response, url = create_order(client, checkout_headers, offer)
+    order_id = response.json()["id"]
+    guest = {**host, GUEST_SESSION: response.headers[GUEST_SESSION]}
+    replay, _ = create_order(client, checkout_headers, offer)
+    assert replay.json() == response.json()
+    assert GUEST_SESSION not in replay.headers
+
+    assert client.post(url, headers=host).status_code == 401
+    assert client.post(url, headers={**host, GUEST_SESSION: "different"}).status_code == 404
+    assert client.get(url, headers={**guest, **foreign}).status_code == 404
+    assert client.get(url, headers={**guest, "Authorization": f"Bearer {buyer_token}"}).status_code == 404
+
+    unavailable = client.post(url, headers=guest).json()
+    assert unavailable["payment_status"] == "unavailable"
+    assert unavailable["next_action"] is unavailable["payment_id"] is None
+    assert tuple(state(order_id)) == ("held", 1, 1, shop)
+
+    monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", json.dumps({shop: {"provider": "dev"}}))
+    started = client.post(url, headers=guest).json()
+    assert started["payment_status"] == "requires_action"
+    refused = client.post("/api/v1/payments/webhook/dev", headers=integration, json={
+        "payment_id": started["payment_id"], "status": "failed",
+    })
+    assert refused.status_code == 200, refused.text
+    assert client.post(url, headers=guest).json() == {
+        **started, "payment_status": "failed", "next_action": None, "reservation_state": "released",
+    }
+    assert tuple(state(order_id)) == ("released", 1, 1, shop)
+    second, second_url = create_order(client, host, offer)
+    assert second.json()["id"] != order_id
+    assert client.post(second_url, headers=guest).status_code == 404
+    expire(second.json()["id"])
+    expired = client.post(second_url, headers={**host, GUEST_SESSION: second.headers[GUEST_SESSION]}).json()
+    assert expired["payment_status"] == "cancelled"
+    assert expired["reservation_state"] == "expired"
+    assert expired["payment_id"] is None
+
+
+def test_guest_checkout_can_recover_after_losing_initial_order_response(storefront):
+    client, _, offer, host, _, _, _ = storefront
+    session = token_urlsafe(32)
+    headers = {**host, "Idempotency-Key": token_urlsafe(16), GUEST_SESSION: session}
+    initial, url = create_order(client, headers, offer)
+    assert initial.status_code == 201
+    assert initial.headers["Cache-Control"] == "private, no-store"
+
+    replay, _ = create_order(client, headers, offer)
+    assert replay.status_code == 201
+    assert replay.json() == initial.json()
+    assert replay.headers[GUEST_SESSION] == session
+
+    rejected = client.post(ORDERS, headers={**headers, GUEST_SESSION: token_urlsafe(32)}, json=order_body(offer))
+    assert rejected.status_code == 409
+    status = client.get(url, headers={**host, GUEST_SESSION: session})
+    assert status.status_code == 200 and status.json()["payment_status"] == "not_started"
+    assert status.headers["Cache-Control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("final_status", ["succeeded", "canceled"])
+def test_sandbox_recovers_lost_response_with_frozen_profile(storefront, monkeypatch, final_status):
+    client, shop, offer, host, _, _, buyer_token = storefront
+    with session_scope(tenant_id=shop) as session:
+        session.execute(text("UPDATE prices SET currency = 'RUB' WHERE offer_id = :offer"), {"offer": offer})
+    buyer = {**host, "Authorization": f"Bearer {buyer_token}"}
+    response, url = create_order(client, buyer, offer)
+    order_id = response.json()["id"]
+    monkeypatch.setenv("STOREFRONT_TEST_SECRET", "synthetic")
+    monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", json.dumps({shop: {
+        "provider": "yookassa-test", "shop_id": "123", "secret_ref": "STOREFRONT_TEST_SECRET",
+        "return_url": f"https://{host['Host']}/checkout/return?src=checkout",
+    }}))
+
+    attempts = []
+    payment = {}
+    controls = {"test_shop": False, "lost_response": True}
+
+    def handle(request):
+        with session_scope(tenant_id=shop) as session:
+            reserved = session.execute(text("""
+                SELECT payment_id, payment_shop_id, dispatch_started FROM agent_stock_reservations
+                WHERE tenant_id = :shop AND order_id = :id
+            """), {"shop": shop, "id": order_id}).one()
+        assert reserved.payment_id and reserved.payment_shop_id == "123"
+        if request.url.path == "/v3/me":
+            return httpx.Response(200, json={"account_id": "123", "test": controls["test_shop"]})
+        if request.method == "POST":
+            key = request.headers["Idempotence-Key"]
+            assert reserved.dispatch_started and key == reserved.payment_id
+            body = json.loads(request.content)
+            assert body["amount"] == {"value": "19.99", "currency": "RUB"}
+            assert body["confirmation"]["return_url"] == (
+                f"https://{host['Host']}/checkout/return?src=checkout&order_id={order_id}"
+            )
+            attempts.append((key, body))
+            payment.update(
+                id="provider-123", test=True, status="pending", amount=body["amount"],
+                metadata=body["metadata"], confirmation={"type": "redirect", "confirmation_url": REDIRECT},
+            )
+            if controls["lost_response"]:
+                raise httpx.ReadTimeout("response lost", request=request)
+        else:
+            assert request.url.path == "/v3/payments/provider-123"
+        return httpx.Response(200, json=payment)
+
+    def mock_client(self):
+        return httpx.Client(base_url="https://sandbox.invalid/v3/", transport=httpx.MockTransport(handle))
+
+    monkeypatch.setattr(YooKassaTestConnector, "_client", mock_client)
+    refused = client.post(url, headers=buyer).json()
+    assert refused["payment_status"] == "unavailable"
+    assert not attempts
+
+    controls["test_shop"] = True
+    pending = client.post(url, headers=buyer).json()
+    assert pending["payment_status"] == "pending"
+    assert pending["payment_id"] == attempts[0][0]
+    assert client.get(url, headers=buyer).json() == pending
+
+    expire(order_id)
+    cleanup_agent_stock_once()
+    assert tuple(state(order_id)) == ("held", 1, 1, shop)
+    monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", json.dumps({shop: {"provider": "dev"}}))
+    controls["lost_response"] = False
+    recovered = client.post(url, headers=buyer).json()
+    assert len(attempts) >= 2 and all(attempt == attempts[0] for attempt in attempts)
+    assert recovered["payment_id"] == pending["payment_id"]
+
+    payment["status"] = final_status
+    reconciled = client.get(url, headers=buyer).json()
+    succeeded = final_status == "succeeded"
+    assert reconciled["payment_status"] == ("succeeded" if succeeded else "cancelled")
+    assert reconciled["next_action"] is None
+    assert tuple(state(order_id)) == (
+        "consumed" if succeeded else "released", 1, 0 if succeeded else 1, shop,
+    )

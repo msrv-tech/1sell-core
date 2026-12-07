@@ -1,0 +1,43 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: OfferPublic
+type: object
+properties:
+  id: { type: string, description: "ID офера" }
+  product_id: { type: string, description: "ID товара" }
+  sku: { type: string, description: "Артикул" }
+  in_stock: { type: boolean, description: Положительный остаток на основном складе (main) }
+  available_quantity:
+    type: number
+    minimum: 0
+    description: Доступное количество на основном складе (main). При отсутствии остатка возвращается 0.
+  updated_at: { type: string, format: date-time }
+  price:
+    $ref: './price.yaml'
+  description_md: { type: string, description: "Описание варианта в Markdown (опционально)" }
+  description_html: { type: string, description: "HTML-версия описания варианта, генерируется из Markdown" }
+  attributes:
+    type: object
+    additionalProperties: true
+    description: "Публичные атрибуты варианта (например, color, size)"
+  images:
+    type: array
+    description: "Абсолютные URL изображений варианта (галерея)"
+    items: { type: string, format: uri }
+  videos:
+    type: array
+    description: "Внешние видео URL (YouTube/Vimeo и т. п.), видео у нас не храним"
+    items: { type: string, format: uri }
+required: [id, product_id, sku]
+
+example:
+  id: o-100-s
+  product_id: p-100
+  sku: p-100-s
+  in_stock: true
+  available_quantity: 5
+  updated_at: 2025-10-18T12:00:00Z
+  price: { offer_id: o-100-s, price_type: retail, amount: 1999, currency: RUB }
+  description_md: "Размер S, цвет Black"
+  description_html: "<p>Размер S, цвет Black</p>"
+  attributes: { color: black, size: M }
+  images: [https://cdn.example.com/o-100-s-1.jpg]

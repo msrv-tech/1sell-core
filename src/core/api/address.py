@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 import logging
-import hashlib
 from collections import OrderedDict
 from typing import Optional, Dict, Tuple
 from datetime import datetime, timedelta
@@ -15,6 +14,7 @@ from pydantic import BaseModel
 from .. import address_config as address_config_module
 from ..services import dadata_client as dadata_client_module
 from ..mw.ratelimit import TokenBucket
+from ..mw.tenant import get_tenant_id
 
 
 router = APIRouter(tags=["utils"])
@@ -66,23 +66,22 @@ except ImportError:
     _address_rate_limit_rejections_total = _Counter()
 
 
-# LRU кэш для запросов адресов
 class LRUCache:
     """Простой LRU кэш с TTL"""
 
     def __init__(self, max_size: int = 1000, ttl_seconds: int = 60):
         self.max_size = max_size
         self.ttl_seconds = ttl_seconds
-        self.cache: OrderedDict[str, Tuple[datetime, list[dict]]] = OrderedDict()
+        self.cache: OrderedDict[tuple[str, str, str, int], Tuple[datetime, list[dict]]] = OrderedDict()
 
-    def _make_key(self, query: str, country: str) -> str:
+    def _make_key(self, query: str, country: str, limit: int) -> tuple[str, str, str, int]:
         """Создаёт ключ кэша"""
         normalized_query = query.strip().lower()
-        return hashlib.md5(f"{normalized_query}:{country}".encode()).hexdigest()
+        return get_tenant_id(), normalized_query, country, limit
 
-    def get(self, query: str, country: str) -> Optional[list[dict]]:
+    def get(self, query: str, country: str, limit: int) -> Optional[list[dict]]:
         """Получает значение из кэша"""
-        key = self._make_key(query, country)
+        key = self._make_key(query, country, limit)
         if key not in self.cache:
             return None
 
@@ -96,9 +95,9 @@ class LRUCache:
         self.cache.move_to_end(key)
         return value
 
-    def set(self, query: str, country: str, value: list[dict]) -> None:
+    def set(self, query: str, country: str, limit: int, value: list[dict]) -> None:
         """Сохраняет значение в кэш"""
-        key = self._make_key(query, country)
+        key = self._make_key(query, country, limit)
 
         # Если достигнут лимит, удаляем самый старый элемент
         if len(self.cache) >= self.max_size and key not in self.cache:
@@ -253,7 +252,7 @@ async def suggest_address(
     response.headers["RateLimit-Reset"] = "60"
 
     # Проверяем кэш
-    cached_result = _address_cache.get(q, country)
+    cached_result = _address_cache.get(q, country, limit)
     if cached_result is not None:
         duration = time.perf_counter() - start_time
         _address_request_duration_seconds.observe(duration)
@@ -296,7 +295,7 @@ async def suggest_address(
 
         # Сохраняем в кэш
         result_data = [item.model_dump() for item in result]
-        _address_cache.set(q, country, result_data)
+        _address_cache.set(q, country, limit, result_data)
 
         duration = time.perf_counter() - start_time
         _address_request_duration_seconds.observe(duration)

@@ -3,25 +3,28 @@ from __future__ import annotations
 import os
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import create_engine, pool
+from sqlalchemy.engine import URL
 from alembic import context
 
 
 config = context.config
 
-if config.config_file_name is not None:
+if config.config_file_name is not None and config.attributes.get("configure_logging", True):
     fileConfig(config.config_file_name)
 
 target_metadata = None
 
 
-def get_url() -> str:
-    user = os.getenv("DB_USER", "onesell")
-    password = os.getenv("DB_PASSWORD", "onesell")
-    host = os.getenv("DB_HOST", "pg")
-    port = os.getenv("DB_PORT", "5432")
-    name = os.getenv("DB_NAME", "onesell")
-    return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{name}"
+def get_url() -> URL:
+    return URL.create(
+        "postgresql+psycopg2",
+        username=os.getenv("DB_MIGRATION_USER") or os.getenv("DB_USER", "onesell"),
+        password=os.getenv("DB_MIGRATION_PASSWORD") or os.getenv("DB_PASSWORD", "onesell"),
+        host=os.getenv("DB_HOST", "pg"),
+        port=int(os.getenv("DB_PORT", "5432")),
+        database=os.getenv("DB_NAME", "onesell"),
+    )
 
 
 def run_migrations_offline() -> None:
@@ -33,11 +36,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = engine_from_config(
-        {"sqlalchemy.url": get_url()},
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_engine(get_url(), poolclass=pool.NullPool)
 
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)

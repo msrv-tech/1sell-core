@@ -1,0 +1,62 @@
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from .media_config import media_config
+from .mw.tenant import integration_access_mode, verified_domains
+
+
+def media_prefix(tenant_id: str) -> str:
+    return f"tenants/{tenant_id.encode().hex()}/"
+
+
+def owns_media_key(key: str, tenant_id: str) -> bool:
+    parts = key.split("/")
+    if any(part in {"", ".", ".."} or "\\" in part or "\x00" in part for part in parts):
+        return False
+
+    root = Path(media_config.local_path).resolve()
+    if integration_access_mode() == "saas":
+        prefix = media_prefix(tenant_id)
+        if not tenant_id or not key.startswith(prefix) or key == prefix:
+            return False
+        allowed_root = root / prefix
+    else:
+        allowed_root = root
+
+    if media_config.is_local_backend():
+        return (root / key).resolve().is_relative_to(allowed_root)
+    return True
+
+
+def media_public_url(key: str, tenant_id: str) -> str:
+    if integration_access_mode() == "on-prem":
+        return f"{media_config.base_url.rstrip('/')}/{key}"
+    hostname = next((domain for domain, owner in verified_domains().items() if owner == tenant_id), None)
+    if hostname is None:
+        raise ValueError("Store has no verified media domain")
+    return f"https://{hostname}/media/{key}"
+
+
+def managed_media_key(url: str) -> str | None:
+    target = urlsplit(url)
+    base = urlsplit(media_config.base_url)
+    if (target.scheme, target.netloc) == (base.scheme, base.netloc):
+        prefix = base.path.rstrip("/") + "/"
+    elif integration_access_mode() == "saas" and target.hostname in verified_domains():
+        prefix = "/media/"
+    else:
+        return None
+    if target.path.startswith(prefix):
+        return unquote(target.path.removeprefix(prefix))
+    return None
+
+
+def validate_managed_media(urls: list[str] | None, tenant_id: str) -> None:
+    if integration_access_mode() == "on-prem":
+        return
+    for url in urls or []:
+        if not isinstance(url, str):
+            raise ValueError("Invalid media URL")
+        key = managed_media_key(url)
+        if key is not None and not owns_media_key(key, tenant_id):
+            raise ValueError("Media does not belong to the store")

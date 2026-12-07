@@ -1,9 +1,24 @@
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from src.core.app import create_app
+from src.core.db import session_scope
 
 
 client = TestClient(create_app())
+
+
+def test_tenant_context_survives_transaction_boundaries():
+    current_tenant = text("SELECT current_setting('app.tenant_id', true)")
+    with session_scope(tenant_id="A") as session:
+        assert session.scalar(current_tenant) == "A"
+        session.commit()
+        assert session.scalar(current_tenant) == "A"
+        session.rollback()
+        assert session.scalar(current_tenant) == "A"
+
+    with session_scope(tenant_id="B") as session:
+        assert session.scalar(current_tenant) == "B"
 
 
 def test_idempotency_is_per_tenant():

@@ -7,6 +7,8 @@ from typing import Optional, Dict, Any
 from pathlib import Path
 
 from .media_config import media_config
+from .media_scope import media_prefix, media_public_url, owns_media_key
+from .mw.tenant import get_tenant_id, integration_access_mode
 from .s3_client import get_s3_client, S3MediaClient
 from .local_client import get_local_client, LocalMediaClient
 
@@ -38,18 +40,23 @@ class MediaClient:
         object_key = self._generate_object_key(filename)
         
         if self._s3_client:
-            return self._s3_client.generate_presigned_upload_url(
+            result = self._s3_client.generate_presigned_upload_url(
                 object_key, content_type, ttl_minutes
             )
         elif self._local_client:
-            return self._local_client.generate_presigned_upload_url(
+            result = self._local_client.generate_presigned_upload_url(
                 object_key, content_type, ttl_minutes
             )
         else:
             raise RuntimeError("Медиа клиент не инициализирован")
     
+        result["public_url"] = self.get_public_url(object_key)
+        return result
+
     def delete_object(self, object_key: str) -> bool:
         """Удаляет объект"""
+        if not owns_media_key(object_key, get_tenant_id()):
+            return False
         if self._s3_client:
             return self._s3_client.delete_object(object_key)
         elif self._local_client:
@@ -59,6 +66,8 @@ class MediaClient:
     
     def object_exists(self, object_key: str) -> bool:
         """Проверяет существование объекта"""
+        if not owns_media_key(object_key, get_tenant_id()):
+            return False
         if self._s3_client:
             return self._s3_client.object_exists(object_key)
         elif self._local_client:
@@ -68,6 +77,8 @@ class MediaClient:
     
     def get_object_metadata(self, object_key: str) -> Optional[Dict[str, Any]]:
         """Получает метаданные объекта"""
+        if not owns_media_key(object_key, get_tenant_id()):
+            return None
         if self._s3_client:
             return self._s3_client.get_object_metadata(object_key)
         elif self._local_client:
@@ -77,7 +88,7 @@ class MediaClient:
     
     def get_public_url(self, object_key: str) -> str:
         """Получает публичный URL для объекта"""
-        return f"{self.config.base_url.rstrip('/')}/{object_key}"
+        return media_public_url(object_key, get_tenant_id())
     
     def _generate_object_key(self, filename: str) -> str:
         """Генерирует уникальный ключ для файла"""
@@ -95,6 +106,8 @@ class MediaClient:
         # Формируем ключ: media/YYYY/MM/DD/unique_id.ext
         object_key = f"media/{date_path}/{unique_id}{extension}"
         
+        if integration_access_mode() == "saas":
+            return media_prefix(get_tenant_id()) + object_key
         return object_key
     
     def validate_file(self, filename: str, content_type: Optional[str] = None) -> Dict[str, Any]:

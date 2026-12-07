@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query, Response
 from sqlalchemy import MetaData, Table, select
 
 from ..db import session_scope
+from ..mw.tenant import get_tenant_id
 
 
 router = APIRouter(tags=["products"])  # публичный каталог
@@ -41,11 +42,13 @@ def list_products_delta(
     md = MetaData()
     with session_scope() as s:
         t = Table("products", md, autoload_with=s.bind)
-        stmt = select(t)
+        stmt = select(*(column for column in t.c if column.name != "tenant_id"))
+        stmt = stmt.where(t.c.tenant_id == get_tenant_id())
         if updated_since:
             stmt = stmt.where(t.c.updated_at > _parse_dt(updated_since))
         stmt = stmt.order_by(t.c.updated_at.asc()).limit(limit)
         rows = s.execute(stmt).mappings().all()
+    response.headers.append("Vary", "X-Tenant-Id")
     if rows:
         response.headers["X-Next-Updated-Since"] = rows[-1]["updated_at"].isoformat().replace("+00:00", "Z")
     return [dict(r) for r in rows]

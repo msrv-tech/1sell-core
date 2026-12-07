@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import Any, Dict, Mapping, Optional
 
 from ..schemas import PaymentStatus
@@ -32,11 +33,11 @@ class DevPaymentConnector(PaymentConnector):
         *,
         payment_id: str,
         order_id: str,
-        amount: float,
+        amount: Decimal | float,
         currency: str,
         metadata: Dict[str, Any],
     ) -> ConnectorIntentResult:
-        provider_intent_id = f"dev-intent-{uuid.uuid4().hex[:12]}"
+        provider_intent_id = f"dev-intent-{payment_id}"
         redirect_url = (
             f"{self.base_redirect_url}/checkout?payment_id={payment_id}"
             "&result=succeeded&provider=dev"

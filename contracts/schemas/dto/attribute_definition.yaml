@@ -1,0 +1,16 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: AttributeDefinition
+type: object
+properties:
+  code: { type: string, description: "Системный код атрибута (например, color)" }
+  scope: { type: string, enum: [product, offer], description: "Уровень применения атрибута" }
+  type: { type: string, enum: [string, number, enum, boolean, ref], description: "Тип значения" }
+  title: { type: string, description: "Человекочитаемое имя" }
+  required: { type: boolean, default: false, description: "Обязательный атрибут" }
+  facetable: { type: boolean, default: false, description: "Можно ли строить по нему фасеты/фильтры" }
+  unit: { type: string, description: "Единица измерения (если применимо)" }
+  enum_values:
+    type: array
+    description: "Допустимые значения для enum"
+    items: { type: string }
+required: [code, scope, type]

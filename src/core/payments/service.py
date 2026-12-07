@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from hashlib import sha256
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, Mapping, Optional
 
-from sqlalchemy import MetaData, Table, select, update
+from sqlalchemy import MetaData, Table, select, text, update
 from sqlalchemy.orm import Session
 
+from ..repositories.agent_stock import AgentStockRepository
 from ..repositories.payments import PaymentsRepository
 from .schemas import (
     NextAction,
@@ -16,7 +19,14 @@ from .schemas import (
     PaymentRefundCreateSchema,
     PaymentRefundSchema,
 )
+from .checkout_config import reserved_yookassa
 from .connectors import get_connector
+from .receipts import load_receipt, record_registration
+from .connectors.yookassa import (
+    IDEMPOTENCY_WINDOW,
+    YOOKASSA_TEST_PROVIDER_NAME,
+    YooKassaTestConnector,
+)
 
 
 TERMINAL_STATUSES: set[PaymentStatus] = {"succeeded", "failed", "cancelled", "refunded"}
@@ -30,7 +40,7 @@ class PaymentService:
         self.session = session
         self.repo = PaymentsRepository(session)
         md = MetaData()
-        self._orders = Table("orders", md, autoload_with=session.bind)
+        self._orders = Table("orders", md, autoload_with=session.connection())
 
     # -------------------------------------------------------------------------
     # Payment intents
@@ -39,28 +49,94 @@ class PaymentService:
         payload: PaymentIntentCreateSchema,
         *,
         provider: Optional[str] = None,
+        payment_id: str | None = None,
     ) -> PaymentIntentSchema:
         order_row = self._get_order(payload.order_id)
         if not order_row:
             raise ValueError("order_not_found")
 
+        stock = AgentStockRepository(self.session, order_row["tenant_id"])
+        hold = stock.get(payload.order_id)
+        storefront_hold = hold is not None and hold.currency is not None
+        reservation = None
+        if storefront_hold:
+            AgentStockRepository.check_payment_scope(self.session, payload.order_id)
+            order_row = self._get_order(payload.order_id, lock=True)
+            if order_row is None:
+                raise ValueError("order_not_found")
+            hold = stock.get(payload.order_id)
+            if hold.payment_id is not None:
+                if payment_id != hold.payment_id or provider != hold.payment_provider:
+                    raise ValueError("payment_already_exists")
+                reservation = hold
+            if hold.state != "held" or (hold.due and not (reservation and hold.dispatch_started)):
+                raise ValueError("stock_reservation_unavailable")
+            if self.repo.latest_id_for_order(payload.order_id) is not None:
+                raise ValueError("payment_already_exists")
+            if order_row["total"] <= 0:
+                raise ValueError("invalid_payment_amount")
+
         normalized_provider = (provider or payload.provider or "dev").lower()
-        connector = get_connector(normalized_provider)
+        is_yookassa = normalized_provider == YOOKASSA_TEST_PROVIDER_NAME
+        if order_row["channel"] == "agent":
+            quotes = Table("agent_checkout_quotes", MetaData(), autoload_with=self.session.connection())
+            reservation = self.session.execute(
+                select(quotes).where(quotes.c.order_id == payload.order_id)
+            ).mappings().one_or_none()
+            if reservation is not None and (
+                provider is None or payment_id != reservation.payment_id
+                or normalized_provider != (reservation.payment_provider or "dev")
+            ):
+                raise ValueError("agent_order_requires_checkout")
 
-        payment_id = f"pi_{uuid.uuid4().hex[:18]}"
-        amount = float(payload.amount)
-        currency = payload.currency.upper()
+        dispatch_options = {}
+        if is_yookassa:
+            if reservation is None or reservation.tenant_id != order_row["tenant_id"]:
+                raise ValueError("agent_order_requires_checkout")
+            connector = reserved_yookassa(reservation)
+            if reservation.payment_reserved_at is None or reservation.payment_return_url is None:
+                raise ValueError("payment_provider_unavailable")
+            deadline = reservation.payment_reserved_at + IDEMPOTENCY_WINDOW
+            if datetime.now(timezone.utc) >= deadline:
+                raise ValueError("yookassa_retry_window_expired")
+            dispatch_options = {"retry_deadline": deadline, "return_url": reservation.payment_return_url}
+            receipt = load_receipt(
+                self.session, tenant_id=reservation.tenant_id,
+                order_id=payload.order_id, payment_id=payment_id,
+            )
+            if receipt is not None:
+                dispatch_options["receipt"] = receipt
+            amount = Decimal(reservation.terms["total"])
+            currency = reservation.terms["currency"]
+        else:
+            connector = get_connector(normalized_provider)
+            amount = (
+                hold.payment_amount if reservation is not None and storefront_hold
+                else order_row["total"] if storefront_hold else float(payload.amount)
+            )
+            currency = hold.currency if storefront_hold else payload.currency.upper()
 
+        payment_id = payment_id or f"pi_{uuid.uuid4().hex[:18]}"
         connector_result = connector.create_intent(
             payment_id=payment_id,
             order_id=payload.order_id,
             amount=amount,
             currency=currency,
             metadata=payload.metadata,
+            **dispatch_options,
         )
 
         next_action_payload = connector_result.next_action or None
         provider_payload = connector_result.provider_payload or {}
+        # The connector distinguishes capture processing from other pending states.
+        # Persistence and the public API represent both as pending.
+        payment_status: PaymentStatus = (
+            "pending" if connector_result.status == "processing" else connector_result.status
+        )
+
+        # Only the authenticated read can finalize a YooKassa payment.
+        if is_yookassa and payment_status in TERMINAL_STATUSES:
+            payment_status = "pending"
 
         self.repo.create_intent(
             payment_id=payment_id,
@@ -68,24 +144,111 @@ class PaymentService:
             amount=amount,
             currency=currency,
             provider=connector.name,
-            status=connector_result.status,
+            status=payment_status,
             metadata=dict(payload.metadata),
             provider_payload=provider_payload,
             client_secret=connector_result.client_secret,
             provider_intent_id=connector_result.provider_intent_id,
             next_action=next_action_payload,
         )
+        if is_yookassa:
+            record_registration(
+                self.session, tenant_id=reservation.tenant_id, order_id=payload.order_id,
+                payment_id=payment_id, status=connector_result.receipt_registration,
+            )
         self.repo.add_event(
             payment_id, "intent.created", {"payload": payload.model_dump()}, None
         )
 
-        if connector_result.status in TERMINAL_STATUSES:
-            self._apply_order_status(payload.order_id, connector_result.status)
+        if payment_status in TERMINAL_STATUSES:
+            self._apply_order_status(payload.order_id, payment_status)
 
         created_row = self.repo.get_by_id(payment_id)
         if not created_row:
             raise RuntimeError("payment_intent_not_persisted")
         return self._build_intent_model(created_row)
+
+    def refresh_checkout_payment(self, quote, *, skip_locked: bool = False) -> None:
+        row = self.repo.get_by_id(quote.payment_id, lock=True, skip_locked=skip_locked)
+        if (
+            row is None or row["provider"] != YOOKASSA_TEST_PROVIDER_NAME
+            or row["status"] in TERMINAL_STATUSES or row["order_id"] != quote.order_id
+            or not row["provider_intent_id"]
+        ):
+            return
+
+        try:
+            connector = reserved_yookassa(quote)
+            result = connector.fetch_payment(
+                provider_intent_id=row["provider_intent_id"],
+                payment_id=quote.payment_id,
+                order_id=quote.order_id,
+                amount=Decimal(quote.terms["total"]),
+                currency=quote.terms["currency"],
+            )
+        except ValueError:
+            return
+
+        record_registration(
+            self.session, tenant_id=quote.tenant_id, order_id=quote.order_id,
+            payment_id=quote.payment_id, status=result.receipt_registration,
+        )
+        status = "pending" if result.status == "processing" else result.status
+        action = result.next_action or {}
+        if status != row["status"] or action != (row["next_action"] or {}):
+            self.repo.update_intent(quote.payment_id, status=status, next_action=action)
+            self.repo.add_event(quote.payment_id, "intent.reconciled", {"status": status}, None)
+            self._apply_order_status(quote.order_id, status)
+
+    def expire_agent_stock(self, quote, hold) -> None:
+        """Called with the quote locked against payment dispatch."""
+        if hold is None or hold.state != "held" or not hold.due:
+            return
+
+        row = self.repo.get_by_id(quote.payment_id, lock=True)
+        if row is None:
+            # A sandbox provider can have accepted a request whose response was lost.
+            # Without its payment ID, a status lookup is unavailable.
+            if quote.payment_provider != YOOKASSA_TEST_PROVIDER_NAME or not hold.dispatch_started:
+                self._apply_order_status(quote.order_id, "cancelled", stock_state="expired")
+            return
+
+        status = row["status"]
+        if row["order_id"] != quote.order_id:
+            return
+        if status in TERMINAL_STATUSES:
+            self._apply_order_status(quote.order_id, status)
+        elif row["provider"] == YOOKASSA_TEST_PROVIDER_NAME:
+            self.refresh_checkout_payment(quote)
+        elif row["provider"] == "dev":
+            self.cancel_intent(quote.payment_id)
+
+    def expire_storefront_stock(self, order_id: str, tenant_id: str) -> None:
+        order = self._get_order(order_id, lock=True, skip_locked=True)
+        if order is None or order["tenant_id"] != tenant_id:
+            return
+
+        hold = AgentStockRepository(self.session, tenant_id).get(order_id)
+        if hold is None or hold.currency is None or hold.state != "held" or not hold.due:
+            return
+
+        payment_id = self.repo.latest_id_for_order(order_id)
+        if payment_id is None:
+            # An ambiguous provider attempt can still settle against this hold.
+            if not hold.dispatch_started:
+                self._apply_order_status(order_id, "cancelled", stock_state="expired")
+            return
+
+        # A payment callback takes the payment lock before updating the order.
+        row = self.repo.get_by_id(payment_id, lock=True, skip_locked=True)
+        if row is None:
+            return
+        if row["status"] in TERMINAL_STATUSES:
+            self._apply_order_status(order_id, row["status"])
+        elif row["provider"] == "dev":
+            self.cancel_intent(payment_id, stock_state="expired")
+        elif row["provider"] == YOOKASSA_TEST_PROVIDER_NAME and hold.payment_id == payment_id:
+            self.refresh_checkout_payment(hold, skip_locked=True)
 
     def get_intent(self, payment_id: str) -> PaymentIntentSchema:
         row = self.repo.get_by_id(payment_id)
@@ -93,10 +256,29 @@ class PaymentService:
             raise ValueError("payment_not_found")
         return self._build_intent_model(row)
 
-    def cancel_intent(self, payment_id: str) -> PaymentIntentSchema:
-        row = self.repo.get_by_id(payment_id)
+    def cancel_intent(
+        self, payment_id: str, *, stock_state: str | None = None,
+    ) -> PaymentIntentSchema:
+        row = self.repo.get_by_id(payment_id, lock=True)
         if not row:
             raise ValueError("payment_not_found")
+        AgentStockRepository.check_payment_scope(self.session, row["order_id"])
+        if row["provider"] == YOOKASSA_TEST_PROVIDER_NAME:
+            connector = self._reserved_test_connector(row)
+            if row["status"] in TERMINAL_STATUSES:
+                return self._build_intent_model(row)
+            result = connector.cancel_test_payment(**self._test_payment_terms(row))
+            record_registration(
+                self.session, tenant_id=row["tenant_id"], order_id=row["order_id"],
+                payment_id=payment_id, status=result.receipt_registration,
+            )
+            status = "pending" if result.status == "processing" else result.status
+            action = result.next_action or {}
+            if status != row["status"] or action != (row["next_action"] or {}):
+                self.repo.update_intent(payment_id, status=status, next_action=action)
+                self.repo.add_event(payment_id, "intent.reconciled", {"status": status}, None)
+                self._apply_order_status(row["order_id"], status)
+            return self._build_intent_model(self.repo.get_by_id(payment_id))
         if row["status"] in TERMINAL_STATUSES:
             return self._build_intent_model(row)
 
@@ -121,7 +303,10 @@ class PaymentService:
             {"provider_payload": result.provider_payload},
             None,
         )
-        self._apply_order_status(row["order_id"], result.status)
+        self._apply_order_status(
+            row["order_id"], result.status,
+            stock_state=stock_state if result.status == "cancelled" else None,
+        )
         updated = self.repo.get_by_id(payment_id)
         if not updated:
             raise RuntimeError("payment_not_found_after_cancel")
@@ -129,17 +314,120 @@ class PaymentService:
 
     # -------------------------------------------------------------------------
     # Refunds
+    def _reserved_test_connector(self, payment: dict[str, Any]) -> YooKassaTestConnector:
+        tenant_id = self.session.scalar(text("SELECT current_setting('app.tenant_id', true)"))
+        order = self._get_order(payment["order_id"])
+        if order is None or order["tenant_id"] != tenant_id:
+            raise ValueError("payment_not_found")
+        quotes = Table("agent_checkout_quotes", MetaData(), autoload_with=self.session.connection())
+        quote = self.session.execute(select(quotes).where(
+            quotes.c.payment_id == payment["id"],
+            quotes.c.order_id == payment["order_id"],
+            quotes.c.tenant_id == tenant_id,
+        )).mappings().one_or_none()
+        if (
+            quote is None or quote.payment_provider != YOOKASSA_TEST_PROVIDER_NAME
+            or not payment["provider_intent_id"]
+            or Decimal(quote.terms["total"]) != payment["amount"]
+            or quote.terms["currency"] != payment["currency"]
+        ):
+            raise ValueError("payment_provider_unavailable")
+        return reserved_yookassa(quote)
+
+    @staticmethod
+    def _test_payment_terms(payment: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "payment_id": payment["id"],
+            "order_id": payment["order_id"],
+            "provider_intent_id": payment["provider_intent_id"],
+            "amount": payment["amount"],
+            "currency": payment["currency"],
+        }
+
+    def _reserve_test_refund(
+        self, payment: dict[str, Any], amount: Decimal, request_key: str | None,
+    ) -> dict[str, Any]:
+        if not request_key or len(request_key) > 255:
+            raise ValueError("yookassa_refund_idempotency_key_required")
+        key_hash = sha256(request_key.encode()).hexdigest()
+        refunds = self.repo.list_refunds_for_payment(payment["id"])
+        for refund in refunds:
+            if refund["request_key_hash"] == key_hash:
+                if refund["amount"] != amount:
+                    raise ValueError("yookassa_refund_idempotency_conflict")
+                return refund
+
+        if payment["status"] != "succeeded":
+            raise ValueError("yookassa_payment_not_refundable")
+        reserved = sum(refund["amount"] for refund in refunds if refund["status"] != "failed")
+        remaining = payment["amount"] - reserved - amount
+        if (
+            remaining < 0 or amount != amount.quantize(Decimal("0.01"))
+            or (amount < 1 and amount != payment["amount"])
+            or 0 < remaining < 1
+        ):
+            raise ValueError("yookassa_invalid_refund_amount")
+        refund_id = f"pr_{uuid.uuid4().hex}"
+        self.repo.create_refund(
+            refund_id, payment["id"], amount, payment["currency"], "created", {},
+            request_key_hash=key_hash,
+            retry_deadline=datetime.now(timezone.utc) + IDEMPOTENCY_WINDOW - timedelta(minutes=1),
+        )
+        self.session.commit()
+        # The reservation survives a lost response. Retake the payment lock
+        # before reading the dispatch state or applying a provider result.
+        self.repo.get_by_id(payment["id"], lock=True)
+        return self.repo.get_refund(refund_id)
+
+    def _dispatch_test_refund(
+        self, payment: dict[str, Any], refund: dict[str, Any], connector: YooKassaTestConnector,
+    ) -> PaymentRefundSchema:
+        if refund["status"] in {"succeeded", "failed"}:
+            return self._build_refund_model(refund)
+        terms = self._test_payment_terms(payment)
+        terms["payment_amount"] = terms.pop("amount")
+        result = connector.dispatch_test_refund(
+            **terms, amount=refund["amount"], refund_id=refund["id"],
+            retry_deadline=refund["retry_deadline"], provider_refund_id=refund["provider_refund_id"],
+        )
+        refunds = self.repo.list_refunds_for_payment(payment["id"])
+        if any(
+            other["id"] != refund["id"] and other["provider_refund_id"] == result.provider_refund_id
+            for other in refunds
+        ):
+            raise ValueError("yookassa_invalid_response")
+        self.repo.update_refund(
+            refund["id"], status=result.status, provider_refund_id=result.provider_refund_id,
+        )
+        if result.status == "succeeded":
+            refunded = refund["amount"] + sum(
+                other["amount"] for other in refunds
+                if other["id"] != refund["id"] and other["status"] == "succeeded"
+            )
+            if refunded == payment["amount"]:
+                self.repo.update_intent(payment["id"], status="refunded", next_action={})
+                self._apply_order_status(payment["order_id"], "refunded")
+        return self._build_refund_model(self.repo.get_refund(refund["id"]))
+
     def create_refund(
         self,
         payload: PaymentRefundCreateSchema,
         *,
         provider: Optional[str] = None,
+        request_key: str | None = None,
     ) -> PaymentRefundSchema:
-        payment_row = self.repo.get_by_id(payload.payment_id)
+        payment_row = self.repo.get_by_id(payload.payment_id, lock=True)
         if not payment_row:
             raise ValueError("payment_not_found")
+        AgentStockRepository.check_payment_scope(self.session, payment_row["order_id"])
 
-        normalized_provider = provider or payment_row["provider"]
+        normalized_provider = payment_row["provider"]
+        if normalized_provider == YOOKASSA_TEST_PROVIDER_NAME:
+            connector = self._reserved_test_connector(payment_row)
+            refund = self._reserve_test_refund(payment_row, payload.amount, request_key)
+            return self._dispatch_test_refund(payment_row, refund, connector)
+        if provider:
+            normalized_provider = provider
         connector = get_connector(normalized_provider)
 
         amount = float(payload.amount)
@@ -191,6 +479,14 @@ class PaymentService:
         row = self.repo.get_refund(refund_id)
         if not row:
             raise ValueError("refund_not_found")
+        if row.get("retry_deadline") is not None:
+            payment = self.repo.get_by_id(row["payment_id"], lock=True)
+            if payment is None:
+                raise ValueError("refund_not_found")
+            connector = self._reserved_test_connector(payment)
+            row = self.repo.get_refund(refund_id)
+            if row["status"] == "pending" and row["provider_refund_id"]:
+                return self._dispatch_test_refund(payment, row, connector)
         return self._build_refund_model(row)
 
     # -------------------------------------------------------------------------
@@ -216,13 +512,20 @@ class PaymentService:
         if not payment_row and "payment_id" in event.payload:
             payment_row = self.repo.get_by_id(str(event.payload["payment_id"]))
 
-        if not payment_row:
+        if not payment_row or payment_row["provider"] != connector.name:
             raise ValueError("payment_not_found")
+
+        payment_row = self.repo.get_by_id(payment_row["id"], lock=True)
+        if not payment_row or payment_row["provider"] != connector.name:
+            raise ValueError("payment_not_found")
+        has_hold = AgentStockRepository.check_payment_scope(self.session, payment_row["order_id"])
+        if has_hold and payment_row["status"] in TERMINAL_STATUSES:
+            return self._build_intent_model(payment_row)
 
         merged_payload = _merge_payloads(payment_row.get("provider_payload"), event.payload)
         next_action = payment_row.get("next_action")
         if event.status in TERMINAL_STATUSES:
-            next_action = None
+            next_action = {}
 
         self.repo.update_intent(
             payment_row["id"],
@@ -245,17 +548,18 @@ class PaymentService:
 
     # -------------------------------------------------------------------------
     # Helpers
-    def _get_order(self, order_id: str) -> Optional[Dict[str, Any]]:
-        row = (
-            self.session.execute(
-                select(self._orders).where(self._orders.c.id == order_id)
-            )
-            .mappings()
-            .first()
-        )
+    def _get_order(
+        self, order_id: str, *, lock: bool = False, skip_locked: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        query = select(self._orders).where(self._orders.c.id == order_id)
+        if lock:
+            query = query.with_for_update(key_share=True, skip_locked=skip_locked)
+        row = self.session.execute(query).mappings().one_or_none()
         return dict(row) if row else None
 
-    def _apply_order_status(self, order_id: str, payment_status: PaymentStatus) -> None:
+    def _apply_order_status(
+        self, order_id: str, payment_status: PaymentStatus, *, stock_state: str | None = None,
+    ) -> None:
         new_status: Optional[str] = None
         if payment_status == "succeeded":
             new_status = ORDER_STATUS_SUCCESS
@@ -267,11 +571,15 @@ class PaymentService:
         if new_status is None:
             return
 
-        self.session.execute(
+        order = self.session.execute(
             update(self._orders)
             .where(self._orders.c.id == order_id)
             .values(status=new_status, updated_at=datetime.now(timezone.utc))
-        )
+            .returning(self._orders.c.channel, self._orders.c.tenant_id)
+        ).one_or_none()
+        if order:
+            state = stock_state or ("consumed" if payment_status == "succeeded" else "released")
+            AgentStockRepository(self.session, order.tenant_id).settle(order_id, state)
 
     def _build_intent_model(self, row: Dict[str, Any]) -> PaymentIntentSchema:
         next_action_payload = row.get("next_action")

@@ -2,39 +2,22 @@
 from __future__ import annotations
 
 import pytest
+from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
 from src.core.media_config import MediaBackend, media_config
 from src.core.db import session_scope
 from sqlalchemy import MetaData, Table, text
-from pathlib import Path
 
 client = TestClient(create_app())
 
 
 @pytest.fixture(autouse=True)
-def set_local_media_backend():
-    """Устанавливаем локальный бэкенд для тестов"""
-    original_backend = media_config.backend
-    original_base_url = media_config.base_url
-    original_local_path = media_config.local_path
-
-    media_config.backend = MediaBackend.LOCAL
-    media_config.base_url = "http://localhost:8000/media"
-    media_config.local_path = "/tmp/test_media_attach"
-    Path(media_config.local_path).mkdir(parents=True, exist_ok=True)
-
-    yield
-
-    # Очистка после тестов
-    import shutil
-    if Path(media_config.local_path).exists():
-        shutil.rmtree(media_config.local_path)
-
-    media_config.backend = original_backend
-    media_config.base_url = original_base_url
-    media_config.local_path = original_local_path
+def set_local_media_backend(monkeypatch, tmp_path):
+    monkeypatch.setattr(media_config, "backend", MediaBackend.LOCAL)
+    monkeypatch.setattr(media_config, "base_url", "http://localhost:8000/media")
+    monkeypatch.setattr(media_config, "local_path", str(tmp_path))
 
 
 def test_attach_media_to_product():
@@ -82,9 +65,36 @@ def test_attach_media_to_product():
         assert "http://example.com/image.jpg" in images
 
 
-def test_attach_media_to_offer():
-    """Тест привязки медиа к предложению - пока отключен, так как в offers нет колонки images"""
-    pytest.skip("Колонка images в таблице offers еще не добавлена")
+@pytest.fixture
+def offer_for_media():
+    identifier = uuid4().hex
+    with session_scope() as session:
+        session.execute(text("""
+            INSERT INTO products (id, external_id, title, tenant_id)
+            VALUES (:id, :id, 'Media test', current_setting('app.tenant_id'))
+        """), {"id": identifier})
+        session.execute(text("""
+            INSERT INTO offers (id, product_id, sku, images)
+            VALUES (:id, :id, :id, '["https://example.com/previous.jpg"]'::jsonb)
+        """), {"id": identifier})
+    try:
+        yield identifier
+    finally:
+        with session_scope() as session:
+            session.execute(text("DELETE FROM offers WHERE id = :id"), {"id": identifier})
+            session.execute(text("DELETE FROM products WHERE id = :id"), {"id": identifier})
+
+
+def test_attach_media_to_offer(offer_for_media):
+    payload = {
+        "entity": "offer", "entity_id": offer_for_media,
+        "kind": "image", "url": "https://example.com/new.jpg",
+    }
+    for _ in range(2):
+        assert client.post("/admin/media/attach", json=payload).status_code == 204
+    with session_scope() as session:
+        images = session.scalar(text("SELECT images FROM offers WHERE id = :id"), {"id": offer_for_media})
+    assert images == ["https://example.com/previous.jpg", payload["url"]]
 
 
 def test_attach_media_validation():
@@ -193,9 +203,15 @@ def test_delete_media_from_product():
         assert "http://example.com/image2.jpg" in images
 
 
-def test_delete_media_from_offer():
-    """Тест удаления медиа из предложения - пока отключен, так как в offers нет колонки images"""
-    pytest.skip("Колонка images в таблице offers еще не добавлена")
+def test_delete_media_from_offer(offer_for_media):
+    payload = {
+        "entity": "offer", "entity_id": offer_for_media, "url": "https://example.com/previous.jpg",
+    }
+    for _ in range(2):
+        assert client.post("/admin/media/delete", json=payload).status_code == 204
+    with session_scope() as session:
+        images = session.scalar(text("SELECT images FROM offers WHERE id = :id"), {"id": offer_for_media})
+    assert images == []
 
 
 def test_delete_media_validation():

@@ -1,0 +1,44 @@
+type: object
+required: [id, items, currency, version]
+properties:
+  id:
+    type: string
+    description: "Идентификатор корзины"
+  items:
+    type: array
+    items:
+      $ref: './cart_item.yaml'
+  currency:
+    type: string
+    example: RUB
+    description: "Валюта корзины"
+  totals:
+    type: object
+    description: "Итоги корзины"
+    properties:
+      items:
+        type: number
+        format: decimal
+        example: 1990.00
+      discount:
+        type: number
+        format: decimal
+        example: 100.00
+      total:
+        type: number
+        format: decimal
+        example: 1890.00
+  version:
+    type: integer
+    description: "Версия для оптимистичных блокировок (If-Match/ETag)"
+  updated_at:
+    type: string
+    format: date-time
+
+example:
+  id: c-guest-123
+  items: []
+  currency: RUB
+  totals: { items: 0, discount: 0, total: 0 }
+  version: 1
+  updated_at: 2025-10-18T12:00:00Z

@@ -1,22 +1,46 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import re
+import re
+import secrets
 import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Header, Request, Response  # type: ignore[import]
 from pydantic import BaseModel, Field  # type: ignore[import]
-from sqlalchemy import MetaData, Table, insert, select  # type: ignore[import]
+from sqlalchemy import MetaData, Table, func, insert, select  # type: ignore[import]
+
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..db import session_scope
+from ..repositories.access_tokens import AccessTokensRepository
+from ..repositories.agent_checkout import AgentCheckoutRepository
+from ..repositories.agent_stock import AgentStockRepository, STOCK_HOLD_TTL
 from ..repositories.idempotency import IdempotencyRepository
 from ..repositories.user_addresses import UserAddressesRepository
-from ..mw.tenant import get_tenant_id
+from ..mw.tenant import get_tenant_id, integration_access_mode
+from ..services.hosting import lock_hosting, order_slot_available
+from .sale_terms import SaleTermsAcceptance, SaleTermsRepository, set_acceptance_version
 
 
 class OrderItemIn(BaseModel):
     offer_id: str = Field(min_length=1, max_length=64)
     qty: float = Field(gt=0, le=999999)
     price: float | None = Field(None, ge=0)
+
+
+class DeliveryAddress(BaseModel):
+    display: str = Field(min_length=1, max_length=2048)
+
+
+class OrderShipping(BaseModel):
+    address: DeliveryAddress
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class OrderIn(BaseModel):
@@ -29,6 +53,8 @@ class OrderIn(BaseModel):
     guest_email: str | None = Field(None, max_length=255)
     guest_phone: str | None = Field(None, max_length=20)
     shipping_address_id: int | None = Field(default=None, ge=1)
+    shipping: OrderShipping | None = None
+    sale_terms_acceptance: SaleTermsAcceptance | None = None
 
 
 class OrderOut(BaseModel):
@@ -42,6 +68,7 @@ class OrderOut(BaseModel):
     shipping_address_id: int | None
     created_at: str
     items: List[Dict[str, Any]]
+    currency: str | None = None
 
 
 router = APIRouter(tags=["orders"])  # security добавляется middleware-ом
@@ -51,16 +78,19 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
     """Валидирует существование офферов и получает актуальные цены"""
     md = MetaData()
     t_offers = Table("offers", md, autoload_with=session.bind)
+    t_products = Table("products", md, autoload_with=session.bind)
     t_prices = Table("prices", md, autoload_with=session.bind)
     t_stocks = Table("stocks", md, autoload_with=session.bind)
 
     offer_ids = [item.offer_id for item in items]
 
     # Проверяем существование офферов
-    offers_query = select(t_offers).where(t_offers.c.id.in_(offer_ids))
-    existing_offers = {
-        row.id: row for row in session.execute(offers_query).mappings().all()
-    }
+    offers_query = (
+        select(t_offers.c.id)
+        .join(t_products, t_offers.c.product_id == t_products.c.id)
+        .where(t_offers.c.id.in_(offer_ids), t_products.c.tenant_id == get_tenant_id())
+    )
+    existing_offers = set(session.scalars(offers_query))
 
     missing_offers = [
         offer_id for offer_id in offer_ids if offer_id not in existing_offers
@@ -142,9 +172,149 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
     return {"items": validated_items, "total": total_amount}
 
 
+def _line_total(price, qty):
+    return (price * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _storefront_terms(session, tenant_id, items):
+    quantities = {}
+    for item in items:
+        qty = Decimal(str(item.qty))
+        if qty != qty.quantize(Decimal("0.001")):
+            raise HTTPException(422, detail={"code": "invalid_quantity"})
+        quantities[item.offer_id] = quantities.get(item.offer_id, Decimal(0)) + qty
+
+    catalog = AgentCheckoutRepository(session, tenant_id)
+    rows = {row.id: row for row in catalog.catalog_rows(quantities.keys(), [], lock=True)}
+    currencies = set()
+    for offer_id, qty in quantities.items():
+        row = rows.get(offer_id)
+        if row is None or row.qty is None or not row.qty.is_finite() or row.qty < qty:
+            raise HTTPException(422, detail={"code": "insufficient_stock"})
+        if row.amount is None or not row.amount.is_finite() or row.amount < 0:
+            raise HTTPException(422, detail={"code": "no_price"})
+        if not re.fullmatch(r"[A-Z]{3}", row.currency or ""):
+            raise HTTPException(422, detail={"code": "invalid_currency"})
+        currencies.add(row.currency)
+    if len(currencies) != 1:
+        raise HTTPException(422, detail={"code": "currency_mismatch"})
+
+    lines = []
+    for item in items:
+        qty = Decimal(str(item.qty))
+        price = rows[item.offer_id].amount
+        lines.append({
+            "offer_id": item.offer_id, "qty": qty, "price": price, "total": _line_total(price, qty),
+        })
+    total = sum(line["total"] for line in lines)
+    if total > Decimal("9999999999.99"):
+        raise HTTPException(422, detail={"code": "invalid_order_total"})
+    return lines, total, currencies.pop(), quantities
+
+
+def _storefront_user(session, request):
+    authorization = request.headers.get("Authorization")
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    buyer = AccessTokensRepository(session).get_valid(token) if scheme == "Bearer" and token else None
+    if buyer is None:
+        raise HTTPException(401, detail={"code": "unauthorized"})
+    return str(buyer["user_id"])
+
+
+def persist_order(
+    s, *, order_id, tenant_id, user_id, final_total, items,
+    status="new", channel="web", guest_email=None, guest_phone=None, shipping_address_id=None,
+    shipping=None,
+) -> OrderOut:
+    md = MetaData()
+    t_orders = Table("orders", md, autoload_with=s.connection())
+    t_items = Table("order_items", md, autoload_with=s.connection())
+    saas = integration_access_mode() == "saas"
+    if saas:
+        lock_hosting(s, tenant_id)
+    current_time = datetime.now(timezone.utc)
+    if saas and not order_slot_available(s, tenant_id, current_time):
+        raise HTTPException(409, detail={"code": "hosting_order_limit_reached"})
+
+    inserted = s.execute(
+        pg_insert(t_orders).values(
+            id=order_id,
+            tenant_id=tenant_id,
+            status=status,
+            channel=channel,
+            total=final_total,
+            user_id=user_id,
+            guest_email=guest_email,
+            guest_phone=guest_phone,
+            created_at=current_time,
+            updated_at=current_time,
+        ).on_conflict_do_nothing(index_elements=[t_orders.c.id]).returning(t_orders.c.id)
+    ).scalar_one_or_none()
+    if inserted is None:
+        raise HTTPException(status_code=409, detail="Order already exists")
+
+    if shipping is not None:
+        delivery = Table("order_deliveries", md, autoload_with=s.connection())
+        s.execute(delivery.insert().values(
+            tenant_id=tenant_id, order_id=order_id, shipping_address_id=shipping_address_id,
+            shipping=shipping,
+        ))
+
+    for item_data in items:
+        s.execute(
+            insert(t_items).values(
+                order_id=order_id,
+                tenant_id=tenant_id,
+                offer_id=item_data["offer_id"],
+                qty=item_data["qty"],
+                price=item_data["price"],
+            )
+        )
+
+    return OrderOut(
+        id=order_id,
+        status=status,
+        channel=channel,
+        total=final_total,
+        user_id=user_id,
+        guest_email=guest_email,
+        guest_phone=guest_phone,
+        shipping_address_id=shipping_address_id,
+        created_at=current_time.isoformat(),
+        items=items,
+    )
+
+
+def accepted_order_response(session, orders, order, currency=None):
+    items = Table("order_items", orders.metadata, autoload_with=session.connection())
+    delivery = Table("order_deliveries", orders.metadata, autoload_with=session.connection())
+    address_id = session.scalar(select(delivery.c.shipping_address_id).where(
+        delivery.c.tenant_id == order.tenant_id, delivery.c.order_id == order.id,
+    ))
+    lines = session.execute(select(items.c.offer_id, items.c.qty, items.c.price).where(
+        items.c.tenant_id == order.tenant_id, items.c.order_id == order.id,
+    ).order_by(items.c.id)).all()
+    return OrderOut(
+        **({"currency": currency} if currency is not None else {}),
+        id=order.id, status=order.status, channel=order.channel, total=order.total,
+        user_id=order.user_id, guest_email=order.guest_email, guest_phone=order.guest_phone,
+        shipping_address_id=address_id, created_at=order.created_at.astimezone(timezone.utc).isoformat(),
+        items=[{
+            "offer_id": line.offer_id, "qty": float(line.qty), "price": float(line.price),
+            "total": (
+                float(_line_total(line.price, line.qty)) if currency is not None
+                else float(line.qty) * float(line.price)
+            ),
+        } for line in lines],
+    )
+
+
 @router.post(
     "/orders",
     status_code=201,
+    response_model_exclude_unset=True,
     summary="Create order / Создать заказ",
     description=(
         "English: Creates a new order with items. Supports both guest and authenticated users. "
@@ -170,14 +340,71 @@ def create_order(
     x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ) -> OrderOut:
-    # Генерируем ID заказа, если не передан
-    order_id = payload.id or f"order-{uuid.uuid4().hex[:12]}"
-
     md = MetaData()
     tenant_id = get_tenant_id()
+    storefront = (
+        integration_access_mode() == "saas"
+        and getattr(request.state, "integration_tenant_id", None) is None
+    )
+    if storefront:
+        response.headers["Cache-Control"] = "private, no-store"
+    if idempotency_key and tenant_id != "default":
+        scope = json.dumps([tenant_id, idempotency_key])
+        idempotency_key = hashlib.sha256(scope.encode()).hexdigest()
+    acceptance = payload.sale_terms_acceptance
+    order_id = payload.id or f"order-{uuid.uuid4().hex[:12]}"
+    if payload.id is None and not storefront and acceptance is not None and idempotency_key:
+        order_key = json.dumps([tenant_id, idempotency_key])
+        order_id = f"order-{hashlib.sha256(order_key.encode()).hexdigest()[:48]}"
+
+    request_hash = None
+    if acceptance is not None and not storefront:
+        request_data = payload.model_dump(exclude={"sale_terms_acceptance"})
+        request_data.update(version=acceptance.version, user_id=x_user_id)
+        request_hash = hashlib.sha256(json.dumps(request_data, sort_keys=True).encode()).hexdigest()
+
     with session_scope() as s:
-        # Проверяем idempotency, если передан ключ
+        supplied_guest_session = None
+        if storefront:
+            x_user_id = _storefront_user(s, request)
+            if x_user_id is None:
+                supplied_guest_session = request.headers.get("X-Guest-Order-Session")
+                if supplied_guest_session is not None and not re.fullmatch(r"[A-Za-z0-9_-]{43}", supplied_guest_session):
+                    raise HTTPException(422, detail={"code": "guest_order_session_invalid", "message": "Invalid guest order session"})
+            request_data = payload.model_dump(exclude={
+                "sale_terms_acceptance", "status", "channel", "total", "items",
+            })
+            request_data.update(
+                version=acceptance.version if acceptance is not None else None,
+                user_id=x_user_id,
+                items=[item.model_dump(exclude={"price"}) for item in payload.items],
+            )
+            request_hash = hashlib.sha256(json.dumps(request_data, sort_keys=True).encode()).hexdigest()
         if idempotency_key:
+            lock_key = json.dumps(["create_order", tenant_id, idempotency_key])
+            s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
+        if payload.id is not None:
+            lock_key = json.dumps(["order_id", payload.id])
+            s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
+
+        sale_terms = SaleTermsRepository(s, tenant_id)
+        if acceptance is not None and acceptance.tenant_id not in (None, tenant_id):
+            sale_terms.validate(acceptance, None)
+        stock = AgentStockRepository(s, tenant_id) if storefront else None
+        checkout_key = (
+            hashlib.sha256(json.dumps([x_user_id, idempotency_key]).encode()).hexdigest()
+            if storefront and idempotency_key else None
+        )
+        if checkout_key:
+            previous_id = stock.find_checkout(checkout_key)
+            if previous_id is not None:
+                order_id = previous_id
+            elif payload.id is None:
+                order_key = json.dumps([tenant_id, checkout_key])
+                order_id = f"order-{hashlib.sha256(order_key.encode()).hexdigest()[:48]}"
+
+        # Проверяем idempotency, если передан ключ
+        if idempotency_key and not storefront:
             idempotency = IdempotencyRepository(s)
             request_data = {
                 "order_id": order_id,
@@ -187,33 +414,75 @@ def create_order(
                 "guest_phone": payload.guest_phone,
             }
 
+            if request_hash is not None:
+                request_data = {"sale_terms_request_hash": request_hash}
+            elif payload.shipping is not None:
+                request_data["shipping"] = payload.shipping.model_dump()
+
             # Проверяем, есть ли уже такой запрос
             existing = idempotency.get_valid(
                 idempotency_key, "POST /orders", x_user_id, request_data
             )
 
             if existing:
-                # Возвращаем сохранённый ответ
-                return OrderOut.model_validate(existing["response_data"])
+                cached = OrderOut.model_validate({
+                    key: value for key, value in existing["response_data"].items() if key != "currency"
+                })
+                if acceptance is not None:
+                    recorded = sale_terms.find(order_id=cached.id)
+                    if recorded is None or recorded.request_hash != request_hash:
+                        raise HTTPException(status_code=409, detail="Order acceptance unavailable")
+                    set_acceptance_version(response, recorded.version)
+                return cached
 
-        t_orders = Table("orders", md, autoload_with=s.bind)
-        t_items = Table("order_items", md, autoload_with=s.bind)
+        t_orders = Table("orders", md, autoload_with=s.connection())
 
         # Проверка существования заказа
-        existing = s.execute(t_orders.select().where(t_orders.c.id == order_id)).first()
-        if existing:
+        existing = s.execute(select(t_orders).where(
+            t_orders.c.id == order_id, t_orders.c.tenant_id == tenant_id,
+        )).mappings().one_or_none()
+        if existing is not None:
+            if storefront:
+                hold = stock.get(order_id)
+                if (
+                    hold is not None
+                    and hold.request_hash == request_hash
+                    and (checkout_key is None or hold.checkout_key == checkout_key)
+                    and existing.user_id == x_user_id
+                ):
+                    if supplied_guest_session is not None:
+                        supplied_hash = hashlib.sha256(supplied_guest_session.encode()).hexdigest()
+                        if not hold.guest_session_hash or not hmac.compare_digest(hold.guest_session_hash, supplied_hash):
+                            raise HTTPException(status_code=409, detail="Order already exists")
+                        if hold.guest_session_valid:
+                            response.headers["X-Guest-Order-Session"] = supplied_guest_session
+                    recorded = sale_terms.find(order_id=order_id)
+                    if recorded is not None:
+                        set_acceptance_version(response, recorded.version)
+                    return accepted_order_response(s, t_orders, existing, hold.currency)
+                raise HTTPException(status_code=409, detail="Order already exists")
+            if request_hash is not None and existing.user_id == x_user_id:
+                recorded = sale_terms.find(order_id=order_id)
+                if recorded is not None and recorded.request_hash == request_hash:
+                    set_acceptance_version(response, recorded.version)
+                    return accepted_order_response(s, t_orders, existing)
             raise HTTPException(status_code=409, detail="Order already exists")
 
-        # Валидация офферов, цен и остатков
-        validation_result = _validate_offers_and_prices(s, payload.items)
+        terms = sale_terms.current()
+        sale_terms.validate(acceptance, terms)
 
-        # Используем валидированную сумму, если total не передан
-        final_total = (
-            payload.total if payload.total is not None else validation_result["total"]
-        )
+        if storefront:
+            # Agent checkout takes the hosting lock before locking stock as well.
+            lock_hosting(s, tenant_id)
+            items, final_total, currency, quantities = _storefront_terms(s, tenant_id, payload.items)
+        else:
+            validation_result = _validate_offers_and_prices(s, payload.items)
+            items = validation_result["items"]
+            final_total = payload.total if payload.total is not None else validation_result["total"]
 
         # Определяем user_id для заказа
         order_user_id = x_user_id if x_user_id else None
+        shipping = payload.shipping.model_dump() if payload.shipping else None
         if payload.shipping_address_id is not None:
             if not x_user_id:
                 raise HTTPException(status_code=400, detail="address_requires_user")
@@ -227,59 +496,59 @@ def create_order(
             if not address:
                 raise HTTPException(status_code=404, detail="address_not_found")
             addresses.touch_last_used(payload.shipping_address_id, user_id_int, tenant_id)
-
-        # Получаем текущее время для created_at
-        from datetime import datetime, timezone
-
-        current_time = datetime.now(timezone.utc)
-
-        # Создаём заказ
-        s.execute(
-            insert(t_orders).values(
-                id=order_id,
-                status=payload.status,
-                channel=payload.channel or "web",
-                total=final_total,
-                user_id=order_user_id,
-                guest_email=payload.guest_email,
-                guest_phone=payload.guest_phone,
-                created_at=current_time,
-                updated_at=current_time,
+            address_fields = (
+                "country", "postal_code", "region", "city", "street", "house", "block", "apartment",
             )
-        )
+            if shipping is None:
+                shipping = {
+                    "address": {"display": address["display"]},
+                    "meta": {**address["meta"], **{
+                        field: address[field] for field in address_fields if address[field] is not None
+                    }},
+                }
 
-        # Создаём позиции заказа
-        for item_data in validation_result["items"]:
-            s.execute(
-                insert(t_items).values(
-                    order_id=order_id,
-                    offer_id=item_data["offer_id"],
-                    qty=item_data["qty"],
-                    price=item_data["price"],
-                )
-            )
-
-        # Сохраняем результат для idempotency
-        order_result = OrderOut(
-            id=order_id,
-            status=payload.status,
-            channel=payload.channel or "web",
-            total=final_total,
-            user_id=order_user_id,
-            guest_email=payload.guest_email,
-            guest_phone=payload.guest_phone,
+        order_result = persist_order(
+            s, order_id=order_id, tenant_id=tenant_id,
+            status="new" if storefront else payload.status,
+            channel="web" if storefront else payload.channel or "web",
+            guest_email=payload.guest_email, guest_phone=payload.guest_phone,
             shipping_address_id=payload.shipping_address_id,
-            created_at=current_time.isoformat(),
-            items=validation_result["items"],
+            user_id=order_user_id, final_total=final_total, items=items,
+            shipping=shipping,
         )
 
-        if idempotency_key:
+        if storefront:
+            stock.hold(
+                order_id, quantities, datetime.fromisoformat(order_result.created_at) + STOCK_HOLD_TTL,
+                currency=currency, request_hash=request_hash, checkout_key=checkout_key,
+            )
+            if order_user_id is None:
+                guest_session = supplied_guest_session or secrets.token_urlsafe(32)
+                stock.bind_guest_session(
+                    order_id, hashlib.sha256(guest_session.encode()).hexdigest(),
+                    datetime.fromisoformat(order_result.created_at) + timedelta(days=2),
+                )
+                response.headers["X-Guest-Order-Session"] = guest_session
+            order_result.currency = currency
+            order_result.items = [
+                {**line, "price": float(line["price"]), "qty": float(line["qty"]), "total": float(line["total"])}
+                for line in items
+            ]
+
+        if terms is not None:
+            sale_terms.record(
+                terms, datetime.fromisoformat(order_result.created_at),
+                order_id=order_id, request_hash=request_hash,
+            )
+            set_acceptance_version(response, terms.version)
+
+        if idempotency_key and not storefront:
             idempotency.create(
                 idempotency_key,
                 "POST /orders",
                 x_user_id,
                 request_data,
-                order_result.model_dump(),
+                order_result.model_dump(exclude_unset=True),
                 201,
             )
 

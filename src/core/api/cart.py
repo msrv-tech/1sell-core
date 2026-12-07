@@ -10,6 +10,7 @@ from sqlalchemy import MetaData, Table, select, func, update, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 from src.core.db import session_scope
+from src.core.mw.tenant import get_tenant_id
 from src.core.repositories.coupons import CouponsRepository
 from src.core.repositories.idempotency import IdempotencyRepository
 from src.core.services.coupons import (
@@ -38,13 +39,15 @@ def _find_or_create_cart(
     """Находит или создает корзину. Возвращает (cart_row, guest_token)"""
     md = MetaData()
     t_carts = Table("carts", md, autoload_with=s.bind)
+    tenant_id = func.current_setting("app.tenant_id", True)
+    tenant_carts = select(t_carts).where(t_carts.c.tenant_id == tenant_id)
     guest_token: Optional[str] = request.cookies.get("guest_token")
     cart_row = None
 
     # Если передан cart_id - ищем по нему
     if cart_id:
         cart_row = s.execute(
-            select(t_carts).where(t_carts.c.id == cart_id).limit(1)
+            tenant_carts.where(t_carts.c.id == cart_id).limit(1)
         ).mappings().first()
         if not cart_row and not create_if_not_found:
             raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
@@ -65,11 +68,11 @@ def _find_or_create_cart(
         # Старая логика по user_id или guest_token
         if x_user_id:
             cart_row = s.execute(
-                select(t_carts).where(t_carts.c.user_id == x_user_id).limit(1)
+                tenant_carts.where(t_carts.c.user_id == x_user_id).limit(1)
             ).mappings().first()
         if not x_user_id:
             cart_row = s.execute(
-                select(t_carts).where(t_carts.c.guest_token == guest_token).limit(1)
+                tenant_carts.where(t_carts.c.guest_token == guest_token).limit(1)
             ).mappings().first()
 
         # Создаём корзину при отсутствии (только если разрешено)
@@ -90,11 +93,12 @@ def _find_or_create_cart(
             
             insert_values = {
                 "id": new_id,
+                "tenant_id": tenant_id,
                 "user_id": x_user_id,
                 "guest_token": None if x_user_id else guest_token,
             }
             s.execute(t_carts.insert().values(**insert_values))
-            cart_row = s.execute(select(t_carts).where(t_carts.c.id == new_id)).mappings().first()
+            cart_row = s.execute(tenant_carts.where(t_carts.c.id == new_id)).mappings().first()
 
     if not cart_row:
         raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
@@ -205,6 +209,23 @@ def add_item(
 ) -> Cart:
     md = MetaData()
     with session_scope() as s:
+        # валидация количества
+        if body.qty < 1:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_quantity", "message": "qty must be >= 1"},
+            )
+
+        t_offers = Table("offers", md, autoload_with=s.bind)
+        t_products = Table("products", md, autoload_with=s.bind)
+        offer_query = (
+            select(t_offers.c.id)
+            .join(t_products, t_offers.c.product_id == t_products.c.id)
+            .where(t_offers.c.id == body.offer_id, t_products.c.tenant_id == get_tenant_id())
+        )
+        if s.scalar(offer_query) is None:
+            raise HTTPException(status_code=422, detail={"code": "offer_not_found", "message": "offer_id not found"})
+
         # Проверяем idempotency, если передан ключ
         if x_idempotency_key:
             idempotency = IdempotencyRepository(s)
@@ -214,6 +235,8 @@ def add_item(
                 "cart_id": cart_id,
                 "user_id": x_user_id,
             }
+            if get_tenant_id() != "default":
+                request_data["tenant_id"] = get_tenant_id()
             
             # Проверяем, есть ли уже такой запрос
             existing = idempotency.get_valid(
@@ -230,21 +253,8 @@ def add_item(
         
         t_carts = Table("carts", md, autoload_with=s.bind)
         t_items = Table("cart_items", md, autoload_with=s.bind)
-        t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
         t_stocks = Table("stocks", md, autoload_with=s.bind)
-
-        # валидация количества
-        if body.qty < 1:
-            raise HTTPException(
-                status_code=400,
-                detail={"code": "invalid_quantity", "message": "qty must be >= 1"},
-            )
-
-        # validate offer exists
-        exists = s.execute(select(func.count()).select_from(t_offers).where(t_offers.c.id == body.offer_id)).scalar()
-        if not exists:
-            raise HTTPException(status_code=422, detail={"code": "offer_not_found", "message": "offer_id not found"})
 
         # locate or create cart
         cart_row, guest_token = _find_or_create_cart(
@@ -313,13 +323,6 @@ def add_item(
         # Сохраняем результат в idempotency, если передан ключ
         if x_idempotency_key:
             idempotency = IdempotencyRepository(s)
-            request_data = {
-                "offer_id": body.offer_id,
-                "qty": body.qty,
-                "cart_id": cart_id,
-                "user_id": x_user_id,
-            }
-            
             idempotency.create(
                 x_idempotency_key,
                 "POST /cart/items",

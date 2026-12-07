@@ -3,14 +3,20 @@ from __future__ import annotations
 import os
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from ..db import session_scope
 from ..repositories.users import UsersRepository
 from ..repositories.oauth_accounts import OAuthAccountsRepository
 
+from .oauth_demo import require_demo_oauth
 
-router = APIRouter(prefix="/auth/google", tags=["auth"])
+
+router = APIRouter(
+    prefix="/auth/google",
+    tags=["auth"],
+    dependencies=[Depends(require_demo_oauth)],
+)
 
 
 @router.get(

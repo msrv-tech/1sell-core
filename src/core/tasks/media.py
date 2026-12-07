@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Dict
-from urllib.parse import urlparse
 
 from ..celery_app import celery_app
 from ..image_processor import image_processor
 from ..media_config import media_config
+from ..media_scope import managed_media_key, media_public_url, owns_media_key
+from ..mw.tenant import integration_access_mode
+from ..repositories.tenants import maintenance_tenants
 from ..db import session_scope
 from sqlalchemy import text
 
@@ -16,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="src.core.tasks.media.resize_image")
-def resize_image(image_url: str, entity_id: str, entity_type: str = "product") -> Dict[str, any]:
+def resize_image(image_url: str, entity_id: str, entity_type: str = "product", *, tenant_id: str | None = None) -> Dict[str, any]:
     """
     Генерирует превью для изображения и обновляет информацию в базе данных.
     
@@ -28,32 +30,22 @@ def resize_image(image_url: str, entity_id: str, entity_type: str = "product") -
     Returns:
         Результат обработки с информацией о созданных превью
     """
+    if not tenant_id and integration_access_mode() == "saas":
+        return {"success": False, "error": "Media job requires a tenant"}
+    tenant_id = tenant_id or "default"
     try:
-        # Парсим URL для получения пути к файлу
-        parsed_url = urlparse(image_url)
-        
-        # Проверяем, что это наш медиа URL
-        if not image_url.startswith(media_config.base_url):
-            return {
-                "success": False,
-                "error": f"Image URL {image_url} is not from our media storage",
-            }
-        
-        # Извлекаем путь к файлу
-        base_url_parsed = urlparse(media_config.base_url)
-        base_url_path = base_url_parsed.path.rstrip('/')
-        file_path = parsed_url.path.replace(base_url_path, '').lstrip('/')
-        
-        # Определяем путь к исходному файлу
-        if media_config.is_local_backend():
-            source_path = Path(media_config.local_path) / file_path
-        else:
-            # Для S3 нужно сначала скачать файл
-            return {
-                "success": False,
-                "error": "S3 backend not implemented for resize yet",
-            }
-        
+        file_path = managed_media_key(image_url)
+        if file_path is None:
+            return {"success": False, "error": "Image URL is not from our media storage"}
+        if not owns_media_key(file_path, tenant_id):
+            return {"success": False, "error": "Image does not belong to the store"}
+        if not media_config.is_local_backend():
+            return {"success": False, "error": "S3 backend not implemented for resize yet"}
+
+        source_path = Path(media_config.local_path) / file_path
+        if not owns_media_key((PurePath(file_path).parent / "thumbnails" / source_path.name).as_posix(), tenant_id):
+            return {"success": False, "error": "Thumbnail directory does not belong to the store"}
+
         if not source_path.exists():
             return {
                 "success": False,
@@ -67,7 +59,7 @@ def resize_image(image_url: str, entity_id: str, entity_type: str = "product") -
         result = image_processor.generate_all_thumbnails(
             source_path, 
             thumbnails_dir,
-            filename_prefix=entity_id
+            filename_prefix=source_path.stem
         )
         
         if not result["success"]:
@@ -81,7 +73,7 @@ def resize_image(image_url: str, entity_id: str, entity_type: str = "product") -
         for size_name, thumb_info in result["thumbnails"].items():
             # Формируем URL превью
             thumb_path = Path(thumb_info["path"]).relative_to(Path(media_config.local_path))
-            thumb_url = f"{media_config.base_url.rstrip('/')}/{thumb_path}"
+            thumb_url = media_public_url(thumb_path.as_posix(), tenant_id)
             thumbnail_urls[size_name] = thumb_url
         
         # Сохраняем информацию о превью в базе данных
@@ -106,7 +98,7 @@ def resize_image(image_url: str, entity_id: str, entity_type: str = "product") -
 
 
 @celery_app.task(name="src.core.tasks.media.process_product_images")
-def process_product_images(product_id: str) -> Dict[str, any]:
+def process_product_images(product_id: str, *, tenant_id: str | None = None) -> Dict[str, any]:
     """
     Обрабатывает все изображения продукта для генерации превью.
     
@@ -116,16 +108,19 @@ def process_product_images(product_id: str) -> Dict[str, any]:
     Returns:
         Результат обработки всех изображений продукта
     """
+    if not tenant_id and integration_access_mode() == "saas":
+        return {"success": False, "error": "Media job requires a tenant"}
+    tenant_id = tenant_id or "default"
     try:
         results = []
         errors = []
         
-        with session_scope() as s:
+        with session_scope(tenant_id=tenant_id) as s:
             
             # Получаем изображения продукта
             product_row = s.execute(
-                text("SELECT images FROM products WHERE id = :product_id"),
-                {"product_id": product_id}
+                text("SELECT images FROM products WHERE id = :product_id AND tenant_id = :tenant_id"),
+                {"product_id": product_id, "tenant_id": tenant_id}
             ).first()
             
             if not product_row:
@@ -161,7 +156,7 @@ def process_product_images(product_id: str) -> Dict[str, any]:
             # Обрабатываем каждое изображение
             for i, image_url in enumerate(images):
                 try:
-                    result = resize_image.delay(image_url, f"{product_id}_{i}", "product")
+                    result = resize_image.delay(image_url, f"{product_id}_{i}", "product", tenant_id=tenant_id)
                     results.append({
                         "image_url": image_url,
                         "task_id": result.id,
@@ -188,7 +183,7 @@ def process_product_images(product_id: str) -> Dict[str, any]:
 
 
 @celery_app.task(name="src.core.tasks.media.batch_resize_images")
-def batch_resize_images(entity_type: str = "product", limit: int = 10) -> Dict[str, any]:
+def batch_resize_images(entity_type: str = "product", limit: int = 10, *, tenant_id: str | None = None) -> Dict[str, any]:
     """
     Пакетная обработка изображений для всех сущностей.
     
@@ -199,11 +194,17 @@ def batch_resize_images(entity_type: str = "product", limit: int = 10) -> Dict[s
     Returns:
         Результат пакетной обработки
     """
+    if tenant_id is None and integration_access_mode() == "saas":
+        jobs = [batch_resize_images.delay(entity_type, limit, tenant_id=owner).id for owner in maintenance_tenants()]
+        return {"success": True, "jobs": jobs}
+    if tenant_id == "":
+        return {"success": False, "error": "Media job requires a tenant"}
+    tenant_id = tenant_id or "default"
     try:
         processed_count = 0
         errors = []
         
-        with session_scope() as s:
+        with session_scope(tenant_id=tenant_id) as s:
             
             if entity_type == "product":
                 entity_id_col = "id"
@@ -221,9 +222,14 @@ def batch_resize_images(entity_type: str = "product", limit: int = 10) -> Dict[s
                     SELECT {entity_id_col}, images 
                     FROM {entity_type}s 
                     WHERE images IS NOT NULL AND images::text != '[]'
+                      AND EXISTS (
+                          SELECT 1 FROM products AS owner
+                          WHERE owner.id = {entity_type}s.{"id" if entity_type == "product" else "product_id"}
+                            AND owner.tenant_id = :tenant_id
+                      )
                     LIMIT :limit
                 """),
-                {"limit": limit}
+                {"limit": limit, "tenant_id": tenant_id}
             ).fetchall()
             
             for entity_row in entities:
@@ -232,7 +238,7 @@ def batch_resize_images(entity_type: str = "product", limit: int = 10) -> Dict[s
                 try:
                     # Запускаем обработку изображений для сущности
                     if entity_type == "product":
-                        process_product_images.delay(entity_id)
+                        process_product_images.delay(entity_id, tenant_id=tenant_id)
                     else:
                         # Для offers пока не реализовано
                         continue

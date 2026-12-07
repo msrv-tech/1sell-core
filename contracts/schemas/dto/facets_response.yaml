@@ -1,0 +1,11 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: FacetsResponse
+type: object
+properties:
+  facets:
+    type: object
+    description: "Словарь: код атрибута → массив бакетов"
+    additionalProperties:
+      type: array
+      items: { $ref: './facet_bucket.yaml' }
+required: [facets]

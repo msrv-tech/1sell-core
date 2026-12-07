@@ -1,0 +1,183 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from hashlib import sha256
+from hmac import compare_digest
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Header, Request
+from pydantic import BaseModel
+
+from ..db import session_scope
+from ..mw.tenant import get_tenant_id, integration_access_mode
+from ..payments.checkout_config import reserved_yookassa, resolve_storefront_payment
+from ..payments.connectors.yookassa import IDEMPOTENCY_WINDOW, YOOKASSA_TEST_PROVIDER_NAME
+from ..payments.receipts import reserve_receipt
+from ..payments.schemas import PaymentIntentCreateSchema, PaymentStatus
+from ..payments.service import TERMINAL_STATUSES, PaymentService
+from ..repositories.agent_stock import AgentStockRepository
+from .agent_checkout import BuyerBearer, fail, require_buyer
+
+router = APIRouter(tags=["buyer-orders"])
+PATH = "/orders/{order_id}/checkout/payment"
+GuestSession = Annotated[str | None, Header(alias="X-Guest-Order-Session")]
+
+
+class RedirectAction(BaseModel):
+    type: Literal["redirect"] = "redirect"
+    redirect_url: str
+
+
+class StorefrontOrderPayment(BaseModel):
+    order_id: str
+    payment_id: str | None
+    payment_status: PaymentStatus | Literal["not_started", "unavailable", "reconciliation_required"]
+    next_action: RedirectAction | None
+    amount: Decimal
+    currency: str
+    reservation_state: Literal["held", "expired", "consumed", "released"]
+
+
+def _owned_order(service, stock, order_id, request, credentials, guest_session, *, lock):
+    buyer = None
+    if request.headers.get("Authorization") is not None:
+        buyer = str(require_buyer(service.session, credentials)["user_id"])
+    elif not guest_session:
+        fail(401, "unauthorized", "Buyer token or guest order session required")
+
+    order = service._get_order(order_id)
+    hold = stock.get(order_id)
+    if (
+        order is None or order["tenant_id"] != stock.tenant_id or order["channel"] != "web"
+        or hold is None or hold.currency is None
+    ):
+        fail(404, "order_not_found", "Order not found")
+
+    if buyer is not None:
+        owned = order["user_id"] == buyer
+    else:
+        owned = (
+            order["user_id"] is None and len(guest_session) == 43
+            and hold.guest_session_valid and hold.guest_session_hash
+            and compare_digest(hold.guest_session_hash, sha256(guest_session.encode()).hexdigest())
+        )
+    if not owned:
+        fail(404, "order_not_found", "Order not found")
+    if lock:
+        order = service._get_order(order_id, lock=True)
+        hold = stock.get(order_id)
+        if order is None or hold is None:
+            fail(404, "order_not_found", "Order not found")
+    return order, hold
+
+
+def _dispatch(service, stock, order, hold):
+    order_id = order["id"]
+    if hold.payment_id is None:
+        if order["total"] <= 0:
+            return "unavailable"
+        payment_id = f"pi_{uuid4().hex}"
+        try:
+            config = resolve_storefront_payment(stock.tenant_id, order_id=order_id, currency=hold.currency)
+            reserve_receipt(
+                service.session, config.receipt, tenant_id=stock.tenant_id, order_id=order_id,
+                payment_id=payment_id, total=order["total"], currency=hold.currency,
+            )
+        except ValueError:
+            return "unavailable"
+        stock.reserve_payment(order_id, payment_id, order["total"], config)
+        service.session.commit()
+        service._get_order(order_id, lock=True)
+        hold = stock.get(order_id)
+
+    if service.repo.latest_id_for_order(order_id) is not None:
+        return None
+    if hold.state != "held" or (hold.due and not hold.dispatch_started):
+        return None
+
+    if hold.payment_provider == YOOKASSA_TEST_PROVIDER_NAME:
+        if datetime.now(timezone.utc) >= hold.payment_reserved_at + IDEMPOTENCY_WINDOW:
+            return "reconciliation_required" if hold.dispatch_started else "unavailable"
+        if not hold.dispatch_started:
+            try:
+                reserved_yookassa(hold).verify_shop()
+            except ValueError:
+                return "unavailable"
+            stock.mark_dispatch(order_id)
+            service.session.commit()
+            service._get_order(order_id, lock=True)
+            hold = stock.get(order_id)
+            if not hold.dispatch_started or service.repo.latest_id_for_order(order_id) is not None:
+                return None
+
+    try:
+        service.create_intent(
+            PaymentIntentCreateSchema(order_id=order_id, amount=hold.payment_amount, currency=hold.currency),
+            provider=hold.payment_provider, payment_id=hold.payment_id,
+        )
+    except ValueError as exc:
+        if str(exc) == "yookassa_retry_window_expired":
+            return "reconciliation_required"
+        return "pending" if hold.dispatch_started else "unavailable"
+    return None
+
+
+def _payment(order_id, request, credentials, guest_session, *, start):
+    if integration_access_mode() != "saas":
+        fail(404, "order_not_found", "Order not found")
+    with session_scope() as session:
+        service = PaymentService(session)
+        stock = AgentStockRepository(session, get_tenant_id())
+        order, hold = _owned_order(service, stock, order_id, request, credentials, guest_session, lock=start)
+
+        payment_id = service.repo.latest_id_for_order(order_id)
+        status = None
+        if start and payment_id is None and hold.state == "held" and (not hold.due or hold.dispatch_started):
+            status = _dispatch(service, stock, order, hold)
+            payment_id = service.repo.latest_id_for_order(order_id)
+            session.commit()  # Release the order lock before acquiring a payment lock.
+        elif start:
+            session.commit()
+
+        hold = stock.get(order_id)
+        if hold.due:
+            service.expire_storefront_stock(order_id, stock.tenant_id)
+        elif payment_id and hold.payment_id == payment_id and hold.payment_provider == YOOKASSA_TEST_PROVIDER_NAME:
+            service.refresh_checkout_payment(hold)
+
+        hold = stock.get(order_id)
+        payment_id = service.repo.latest_id_for_order(order_id)
+        row = service.repo.get_by_id(payment_id) if payment_id else None
+        action = None
+        if row:
+            status = row["status"]
+            candidate = row["next_action"] or {}
+            if (
+                status not in TERMINAL_STATUSES and hold.state == "held" and not hold.due
+                and candidate.get("type") == "redirect" and candidate.get("redirect_url")
+            ):
+                action = RedirectAction(redirect_url=candidate["redirect_url"])
+        elif hold.state != "held":
+            status = "cancelled"
+        elif hold.dispatch_started and datetime.now(timezone.utc) >= hold.payment_reserved_at + IDEMPOTENCY_WINDOW:
+            status = "reconciliation_required"
+        elif status is None:
+            status = "pending" if hold.dispatch_started else "not_started"
+
+        return StorefrontOrderPayment(
+            order_id=order_id, payment_id=payment_id or hold.payment_id, payment_status=status,
+            next_action=action, amount=row["amount"] if row else (hold.payment_amount or order["total"]),
+            currency=hold.currency, reservation_state=hold.state,
+        )
+
+
+@router.post(PATH, response_model=StorefrontOrderPayment)
+def start_order_payment(order_id: str, request: Request, credentials: BuyerBearer, guest_session: GuestSession = None):
+    """Start or resume payment using the server's order terms and provider key."""
+    return _payment(order_id, request, credentials, guest_session, start=True)
+
+
+@router.get(PATH, response_model=StorefrontOrderPayment)
+def get_order_payment(order_id: str, request: Request, credentials: BuyerBearer, guest_session: GuestSession = None):
+    """Read and reconcile a known payment after returning from the provider."""
+    return _payment(order_id, request, credentials, guest_session, start=False)

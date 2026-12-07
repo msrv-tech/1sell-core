@@ -50,6 +50,17 @@ class UsersRepository:
             .values(password_hash=password_hash)
         )
 
+    def update_password_if_current(
+        self, user_id: int, current_hash: str, password_hash: str
+    ) -> bool:
+        result = self.session.execute(
+            update(self._users)
+            .where(self._users.c.id == user_id, self._users.c.password_hash == current_hash)
+            .values(password_hash=password_hash)
+            .returning(self._users.c.id)
+        )
+        return result.scalar_one_or_none() is not None
+
     def is_otp_only(self, user_id: int) -> bool:
         """Проверяет, является ли пользователь OTP-only (без пароля)"""
         user = self.get_by_id(user_id)

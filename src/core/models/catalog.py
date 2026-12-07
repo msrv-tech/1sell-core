@@ -82,6 +82,10 @@ class OfferPublic(BaseModel):
     sku: str = Field(description="SKU")
     updated_at: Optional[datetime] = Field(default=None, description="Обновлено")
     price: Optional[Price] = Field(default=None, description="Цена")
+    in_stock: bool = Field(default=False, description="Есть остаток на основном складе")
+    available_quantity: float = Field(
+        default=0.0, ge=0, description="Доступное количество на основном складе"
+    )
     images: List[str] = Field(
         default_factory=list, description="Список URL изображений варианта"
     )

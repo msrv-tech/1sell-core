@@ -1,0 +1,40 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: ProductDetail
+type: object
+properties:
+  id: { type: string, description: "ID товара" }
+  title: { type: string, description: "Название" }
+  primary_category_path: { type: string, description: "Путь основной категории (apparel/men/...)" }
+  attributes: { type: object, additionalProperties: true, description: "Атрибуты уровня товара (инвариантные)" }
+  description_md: { type: string, description: "Основное описание в Markdown" }
+  description_html: { type: string, description: "HTML-версия описания, генерируется сервером из Markdown" }
+  images:
+    type: array
+    description: "Абсолютные URL изображений товара (галерея)"
+    items: { type: string, format: uri }
+  videos:
+    type: array
+    description: "Внешние видео URL (YouTube/Vimeo и т. п.), видео у нас не храним"
+    items: { type: string, format: uri }
+  primary_image_url:
+    type: string
+    format: uri
+    description: "Рекомендуемое изображение для карточки"
+  min_price:
+    $ref: './money.yaml'
+  updated_at: { type: string, format: date-time }
+  reviews_summary:
+    $ref: './reviews_summary.yaml'
+required: [id, title]
+example:
+  id: p-100
+  title: Hoodie
+  primary_category_path: apparel/men/hoodies
+  attributes: { material: cotton }
+  description_md: "Тёплое худи из хлопка.\n\n- Мягкий флис\n- Классический крой"
+  description_html: "<p>Тёплое худи из хлопка.</p><ul><li>Мягкий флис</li><li>Классический крой</li></ul>"
+  images: [https://cdn.example.com/p-100-1.jpg]
+  primary_image_url: https://cdn.example.com/p-100-1.jpg
+  min_price: { amount: 2499, currency: RUB }
+  updated_at: 2025-10-20T10:00:00Z
+  reviews_summary: { rating_avg: 4.7, rating_count: 123 }

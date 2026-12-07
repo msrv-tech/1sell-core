@@ -1,8 +1,10 @@
+import logging
+
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from src.core.api.errors import register_error_handlers
-from src.core.logging import TraceLoggingMiddleware, setup_json_logging
+from src.core.logging import TraceLoggingMiddleware
 
 
 def build_app():
@@ -21,8 +23,7 @@ def build_app():
     return app
 
 
-def test_http_error_payload():
-    setup_json_logging()
+def test_http_error_payload(caplog):
     app = build_app()
     client = TestClient(app)
     r = client.get("/boom")
@@ -33,16 +34,14 @@ def test_http_error_payload():
     assert err["code"] == "http_error"
     assert err["message"] == "not_found"
     assert "trace_id" in err
+    assert ("app.http", logging.WARNING, "http_error") in caplog.record_tuples
 
 
 def test_internal_error_payload():
-    setup_json_logging()
     app = build_app()
     client = TestClient(app, raise_server_exceptions=False)
-    r = client.get("/crash")
+    r = client.get("/crash", headers={"X-Request-Id": "crash-test"})
     assert r.status_code == 500
     err = r.json()["error"]
     assert err["code"] == "internal_error"
-    assert "trace_id" in err
-
-
+    assert err["trace_id"] == "crash-test"

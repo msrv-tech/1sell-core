@@ -1,0 +1,11 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: OrderItem
+type: object
+properties:
+  offer_id: { type: string, description: "ID офера" }
+  price: { type: number, description: "Цена позиции" }
+  qty: { type: number, description: "Количество" }
+  vat: { type: number, description: "Ставка НДС" }
+  discounts: { type: array, items: { type: object, additionalProperties: true }, description: "Применённые скидки" }
+  meta: { type: object, additionalProperties: true, description: "Произвольные доп. поля" }
+required: [offer_id, price, qty]

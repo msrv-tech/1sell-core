@@ -6,7 +6,8 @@ from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field
 
 from ..media_client import get_media_client
-from ..media_config import media_config
+from ..media_scope import managed_media_key, owns_media_key
+from ..mw.tenant import get_tenant_id
 from ..db import session_scope
 from sqlalchemy import MetaData, Table, update, select
 import json
@@ -28,6 +29,13 @@ class DeleteMediaRequest(BaseModel):
     entity: str = Field(..., description="Тип сущности (product, offer)")
     entity_id: str = Field(..., description="ID сущности")
     url: str = Field(..., description="URL медиа файла")
+
+
+def _owned_object_key(url: str) -> str | None:
+    key = managed_media_key(url)
+    if key is not None and not owns_media_key(key, get_tenant_id()):
+        raise HTTPException(404, detail="media_not_found")
+    return key
 
 
 @router.post(
@@ -74,6 +82,8 @@ def attach_media(
                 }
             )
         
+        _owned_object_key(request.url)
+
         # Проверяем существование сущности
         md = MetaData()
         with session_scope() as s:
@@ -97,7 +107,7 @@ def attach_media(
             
             # Получаем текущие изображения
             current_images = s.execute(
-                select(t_entities.c.images).where(t_entities.c.id == request.entity_id).limit(1)
+                select(t_entities.c.images).where(t_entities.c.id == request.entity_id).with_for_update()
             ).first()
             
             images = []
@@ -118,7 +128,7 @@ def attach_media(
                 s.execute(
                     update(t_entities)
                     .where(t_entities.c.id == request.entity_id)
-                    .values(images=json.dumps(images))
+                    .values(images=images if request.entity == "offer" else json.dumps(images))
                 )
         
     except HTTPException:
@@ -167,6 +177,8 @@ def delete_media(
                 }
             )
         
+        object_key = _owned_object_key(request.url)
+
         # Проверяем существование сущности
         md = MetaData()
         with session_scope() as s:
@@ -190,7 +202,7 @@ def delete_media(
             
             # Получаем текущие изображения
             current_images = s.execute(
-                select(t_entities.c.images).where(t_entities.c.id == request.entity_id).limit(1)
+                select(t_entities.c.images).where(t_entities.c.id == request.entity_id).with_for_update()
             ).first()
             
             images = []
@@ -211,18 +223,12 @@ def delete_media(
                 s.execute(
                     update(t_entities)
                     .where(t_entities.c.id == request.entity_id)
-                    .values(images=json.dumps(images))
+                    .values(images=images if request.entity == "offer" else json.dumps(images))
                 )
             
-            # Проверяем, является ли URL нашим (начинается с MEDIA_BASE_URL)
-            if request.url.startswith(media_config.base_url):
-                # Извлекаем object_key из URL
-                object_key = request.url.replace(media_config.base_url.rstrip('/') + '/', '')
-                
-                # Удаляем объект из хранилища
-                media_client = get_media_client()
-                media_client.delete_object(object_key)
-        
+                if object_key is not None:
+                    get_media_client().delete_object(object_key)
+
     except HTTPException:
         raise
     except Exception as e:

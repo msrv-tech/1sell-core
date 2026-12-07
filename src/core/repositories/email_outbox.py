@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import MetaData, Table, select, update
+from sqlalchemy import MetaData, Table, func, select, update
 from sqlalchemy.orm import Session
 
 
 class EmailOutboxRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
+        self._tenant = func.current_setting("app.tenant_id", True)
         md = MetaData()
-        self._table = Table("email_outbox", md, autoload_with=session.bind)
+        self._table = Table("email_outbox", md, autoload_with=session.connection())
 
     def enqueue(self, to_email: str, subject: str, body: str, locale: str, template: str, payload: dict | None = None, priority: int = 10) -> int:
         """
@@ -26,6 +27,7 @@ class EmailOutboxRepository:
         """
         res = self.session.execute(
             self._table.insert().values(
+                tenant_id=self._tenant,
                 to_email=to_email,
                 subject=subject,
                 body=body,
@@ -37,7 +39,7 @@ class EmailOutboxRepository:
         )
         return int(res.inserted_primary_key[0])
 
-    def get_pending(self, limit: int = 100, priority: int | None = None) -> list[dict]:
+    def get_pending(self, limit: int = 100, priority: int | None = None, *, lock: bool = False) -> list[dict]:
         """
         Получает список неотправленных писем из очереди
         
@@ -50,11 +52,13 @@ class EmailOutboxRepository:
         """
         query = (
             select(self._table)
-            .where(self._table.c.sent_at.is_(None))
+            .where(self._table.c.tenant_id == self._tenant, self._table.c.sent_at.is_(None))
             .order_by(self._table.c.priority.asc(), self._table.c.created_at.asc())
             .limit(limit)
         )
         
+        if lock:
+            query = query.with_for_update(skip_locked=True)
         if priority is not None:
             query = query.where(self._table.c.priority == priority)
         
@@ -77,7 +81,7 @@ class EmailOutboxRepository:
         """
         result = self.session.execute(
             update(self._table)
-            .where(self._table.c.id == email_id)
+            .where(self._table.c.tenant_id == self._tenant, self._table.c.id == email_id)
             .values(sent_at=datetime.now(timezone.utc))
         )
         return result.rowcount > 0

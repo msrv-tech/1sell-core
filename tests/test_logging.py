@@ -1,50 +1,34 @@
-import io
 import json
-import logging
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.core.logging import TraceLoggingMiddleware, setup_json_logging
+from src.core.app import create_app
 
 
-def build_app():
-    app = FastAPI()
+def test_json_logging_with_trace_id(monkeypatch, capsys, preserve_logging):
+    monkeypatch.setenv("JSON_LOGGING", "1")
+    app = create_app()
 
-    @app.get("/ping")
-    def ping():  # noqa: ANN201 - FastAPI infers
-        return {"pong": True}
+    @app.post("/logging-test/{order_ref}")
+    def echo_status(order_ref: str, order: dict):
+        return {"ok": True}
 
-    app.add_middleware(TraceLoggingMiddleware)
-    return app
-
-
-def test_json_logging_with_trace_id():
-    buf = io.StringIO()
-    handler = logging.StreamHandler(buf)
-    setup_json_logging(handler)
-
-    app = build_app()
     client = TestClient(app)
-    r = client.get("/ping", headers={"X-Request-Id": "abc-123"})
-    assert r.status_code == 200
-    assert r.headers.get("X-Request-Id") == "abc-123"
+    response = client.post(
+        "/logging-test/private-order?token=private-query",
+        json={"buyer": "private-buyer", "items": ["private-item"]},
+        headers={"X-Request-Id": "abc-123", "X-API-Key": "private-key"},
+    )
+    assert response.status_code == 200
+    assert response.headers["X-Request-Id"] == "abc-123"
 
-    # Находим запись нашего HTTP-логгера среди строк буфера
-    found = None
-    for line in reversed(buf.getvalue().splitlines()):
-        try:
-            data = json.loads(line)
-        except Exception:
-            continue
-        if data.get("path") == "/ping":
-            found = data
-            break
-    assert found is not None, "app.http log entry not found"
-    assert found.get("trace_id") == "abc-123"
-    assert found.get("status") == 200
-    assert "duration_ms" in found
-    assert "client_ip" in found
-    assert "user_agent" in found
-
-
+    output = capsys.readouterr().out
+    entries = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    [entry] = [entry for entry in entries if entry["logger"] == "app.http"]
+    assert entry["path"] == "/logging-test/{order_ref}"
+    assert entry["trace_id"] == "abc-123"
+    assert entry["status"] == 200
+    assert entry["duration_ms"] >= 0
+    assert "client_ip" in entry
+    assert "user_agent" in entry
+    assert "private-" not in output

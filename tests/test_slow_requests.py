@@ -1,37 +1,30 @@
-import io
-import logging
+import json
 import time
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.core.logging import TraceLoggingMiddleware, setup_json_logging
+from src.core.app import create_app
 
 
-def build_app():
-    app = FastAPI()
+def test_slow_requests_logged(monkeypatch, capsys, preserve_logging):
+    monkeypatch.setenv("JSON_LOGGING", "1")
+    monkeypatch.setenv("SLOW_REQUEST_MS", "10")
+    app = create_app()
 
-    @app.get("/slow")
-    def slow():  # noqa: ANN201
+    @app.get("/slow-test/{order_ref}")
+    def slow(order_ref: str):
         time.sleep(0.02)
         return {"ok": True}
 
-    app.add_middleware(TraceLoggingMiddleware)
-    return app
-
-
-def test_slow_requests_logged(monkeypatch):
-    monkeypatch.setenv("SLOW_REQUEST_MS", "10")
-    buf = io.StringIO()
-    handler = logging.StreamHandler(buf)
-    setup_json_logging(handler)
-
-    app = build_app()
     client = TestClient(app)
-    r = client.get("/slow")
-    assert r.status_code == 200
-    logged = buf.getvalue()
-    assert '"duration_ms":' in logged
-    # факт логирования есть; порог может использоваться отдельно в APM/алертах
+    response = client.get("/slow-test/private-order?token=private-query")
+    assert response.status_code == 200
 
-
+    output = capsys.readouterr().out
+    entries = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    [entry] = [entry for entry in entries if entry["logger"] == "app.slow"]
+    assert entry["message"] == "slow_request"
+    assert entry["path"] == "/slow-test/{order_ref}"
+    assert entry["trace_id"] == response.headers["X-Request-Id"]
+    assert entry["duration_ms"] >= 10
+    assert "private-" not in output

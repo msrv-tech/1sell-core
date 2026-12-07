@@ -4,10 +4,16 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import Response
 
+from .tenant import integration_access_mode, is_storefront_checkout, is_storefront_payment
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
+        if getattr(request.state, "operator_panel", False) or getattr(request.state, "seller_private", False):
+            response.headers["Cache-Control"] = "no-store"
+        if integration_access_mode() == "saas" and (is_storefront_checkout(request) or is_storefront_payment(request)):
+            response.headers["Cache-Control"] = "private, no-store"
         # Базовые безопасные заголовки
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")

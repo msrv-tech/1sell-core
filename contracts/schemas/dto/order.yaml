@@ -1,0 +1,39 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Order
+type: object
+properties:
+  id: { type: string, description: "ID заказа" }
+  external_id: { type: string, description: "Внешний ID заказчика/канала" }
+  channel: { type: string, description: "Канал (идентификатор)" }
+  status:
+    type: string
+    enum: [new, confirmed, paid, packed, shipped, delivered, cancelled, returned]
+    description: "Статус заказа"
+  customer: { type: object, additionalProperties: true, description: "Клиент" }
+  shipping: { type: object, additionalProperties: true, description: "Доставка" }
+  payment: { type: object, additionalProperties: true, description: "Оплата" }
+  shipping_address_id:
+    type: integer
+    nullable: true
+    description: "ID адреса пользователя из адресной книги"
+  total: { type: number, description: "Итоговая сумма" }
+  items:
+    type: array
+    items: { $ref: './order_item.yaml' }
+  created_at: { type: string, format: date-time }
+  updated_at: { type: string, format: date-time }
+required: [id, status, total]
+
+example:
+  id: ord-100
+  external_id: ext-100
+  channel: web
+  status: paid
+  total: 1999
+  items:
+    - offer_id: o-100-s
+      price: 1999
+      qty: 1
+      vat: 20
+  created_at: 2025-10-18T12:00:00Z
+  updated_at: 2025-10-18T12:00:00Z

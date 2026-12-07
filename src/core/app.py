@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 import asyncio
 import os
 import traceback
+
+from .api.oauth_demo import demo_oauth_enabled
+from .logging import TraceLoggingMiddleware, setup_json_logging
 
 # Строгий режим импортов для CI/тестов
 STRICT_IMPORTS = os.getenv("STRICT_IMPORTS", "1") == "1"
@@ -26,6 +30,31 @@ def _dump_routes(app: FastAPI) -> None:
 
 
 def create_app() -> FastAPI:
+    try:
+        from .services.ttl_cleanup import start_cleanup_scheduler
+    except Exception as e:
+        _handle_import_error("ttl_cleanup", e)
+        start_cleanup_scheduler = None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if os.getenv("ENV") == "production":
+            from .db import verify_runtime_role
+
+            verify_runtime_role()
+
+        if start_cleanup_scheduler is None:
+            yield
+            return
+
+        stop_event, task = start_cleanup_scheduler(asyncio.get_running_loop())
+        app.state.ttl_cleanup_stop = stop_event
+        try:
+            yield
+        finally:
+            stop_event.set()
+            await task
+
     app = FastAPI(
         title="1sell Platform Core API / Ядро 1sell",
         description=(
@@ -36,22 +65,23 @@ def create_app() -> FastAPI:
             " Необязательные заголовки: X-Request-Id, X-Trace-Id."
         ),
         version="0.1.13",
+        lifespan=lifespan,
     )
 
     # Подключаем middleware
     try:
-        from .mw.auth import AuthMiddleware  # type: ignore
-        app.add_middleware(AuthMiddleware)
+        from .mw.user_id import UserIdMiddleware  # type: ignore
+        app.add_middleware(UserIdMiddleware)
         from .mw.tenant import TenantMiddleware  # type: ignore
-        app.add_middleware(TenantMiddleware)
         from .mw.ratelimit import RateLimitMiddleware  # type: ignore
         app.add_middleware(RateLimitMiddleware)
+        app.add_middleware(TenantMiddleware)
+        from .mw.auth import AuthMiddleware  # type: ignore
+        app.add_middleware(AuthMiddleware)
         from .mw.security import SecurityHeadersMiddleware  # type: ignore
         app.add_middleware(SecurityHeadersMiddleware)
         from .mw.guest_cookie import GuestCookieMiddleware  # type: ignore
         app.add_middleware(GuestCookieMiddleware)
-        from .mw.user_id import UserIdMiddleware  # type: ignore
-        app.add_middleware(UserIdMiddleware)
     except Exception as e:
         _handle_import_error("middleware", e)
 
@@ -93,6 +123,12 @@ def create_app() -> FastAPI:
     except Exception as e:
         _handle_import_error("batch/cart", e)
 
+    try:
+        from .api.agent_checkout import router as agent_checkout_router
+        app.include_router(agent_checkout_router, prefix="/api/v1")
+    except Exception as e:
+        _handle_import_error("agent_checkout", e)
+
     # Заказы/экспорт
     try:
         from .api.orders_list import router as orders_router  # type: ignore
@@ -103,9 +139,21 @@ def create_app() -> FastAPI:
         app.include_router(orders_statuses_router, prefix="/api/v1")
         from .api.orders_export import router as orders_export_router  # type: ignore
         app.include_router(orders_export_router, prefix="/api/v1")
+        from .api.buyer_orders import router as buyer_orders_router
+        app.include_router(buyer_orders_router, prefix="/api/v1")
+        from .api.storefront_order_payment import router as storefront_order_payment_router
+        app.include_router(storefront_order_payment_router, prefix="/api/v1")
         # orders_db удалён
     except Exception as e:
         _handle_import_error("orders/export", e)
+
+    from .api.seller_memberships import router as seller_router
+    from .api.seller_operations import router as seller_operations_router
+    app.include_router(seller_router)
+    app.include_router(seller_operations_router)
+
+    from .api.billing import router as billing_router
+    app.include_router(billing_router)
 
     # Внутренние API
     try:
@@ -121,8 +169,9 @@ def create_app() -> FastAPI:
         app.include_router(payments_router, prefix="/api/v1")
         from .api.guest_orders import router as guest_orders_router  # type: ignore
         app.include_router(guest_orders_router, prefix="/api/v1")
-        from .api.dev_tools import router as dev_router  # type: ignore
-        app.include_router(dev_router)
+        if os.getenv("ENV") == "dev":
+            from .api.dev_tools import router as dev_router  # type: ignore
+            app.include_router(dev_router)
     except Exception as e:
         _handle_import_error("payments", e)
 
@@ -145,14 +194,16 @@ def create_app() -> FastAPI:
     try:
         from .api.auth import router as auth_router  # type: ignore
         app.include_router(auth_router, prefix="/api/v1")
-        from .api.oauth_google import router as oauth_google_router  # type: ignore
-        app.include_router(oauth_google_router, prefix="/api/v1")
-        from .api.oauth_vk import router as oauth_vk_router  # type: ignore
-        app.include_router(oauth_vk_router, prefix="/api/v1")
         from .api.meta import router as meta_router  # type: ignore
         app.include_router(meta_router, prefix="/api/v1")
-        from .api.oauth_unified import router as oauth_unified_router  # type: ignore
-        app.include_router(oauth_unified_router, prefix="/api/v1")
+        if demo_oauth_enabled():
+            from .api.oauth_google import router as oauth_google_router
+            from .api.oauth_vk import router as oauth_vk_router
+            from .api.oauth_unified import router as oauth_unified_router
+
+            app.include_router(oauth_google_router, prefix="/api/v1")
+            app.include_router(oauth_vk_router, prefix="/api/v1")
+            app.include_router(oauth_unified_router, prefix="/api/v1")
         from .api.account_addresses import router as account_addresses_router  # type: ignore
         app.include_router(account_addresses_router, prefix="/api/v1")
         from .api.address import router as address_router  # type: ignore
@@ -160,18 +211,19 @@ def create_app() -> FastAPI:
     except Exception as e:
         _handle_import_error("auth/oauth", e)
 
-    # Фоновая очистка TTL корзин
-    try:
-        from .services.ttl_cleanup import start_cleanup_scheduler  # type: ignore
-        stop_event = start_cleanup_scheduler(asyncio.get_event_loop())
-        # Возможная остановка при завершении (опционально)
-        app.state.ttl_cleanup_stop = stop_event  # type: ignore[attr-defined]
-    except Exception as e:
-        _handle_import_error("ttl_cleanup", e)
-
     # Печать всех маршрутов для диагностики
     _dump_routes(app)
-    
+
+    json_logging = os.getenv("JSON_LOGGING") == "1"
+    slow_request_ms = int(os.getenv("SLOW_REQUEST_MS") or "0")
+    if json_logging or slow_request_ms > 0:
+        setup_json_logging()
+    app.add_middleware(
+        TraceLoggingMiddleware,
+        log_requests=json_logging,
+        slow_request_ms=slow_request_ms,
+    )
+
     return app
 
 

@@ -3,11 +3,12 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Query, Response, HTTPException
-from sqlalchemy import MetaData, Table, select, func, text
+from sqlalchemy import and_, MetaData, Table, select, func, text
 import hashlib
 import json
 
 from ..db import session_scope
+from ..mw.tenant import get_tenant_id
 from ..models.catalog import ProductPublic, ProductDetail, OfferPublic, Money, Price
 from ..services.markdown import markdown_renderer
 from ..utils.slug import normalize_slug
@@ -27,13 +28,13 @@ def _convert_category_path_to_api_format(category_path: str) -> str:
 
 def _generate_etag(data: list) -> str:
     """Генерирует ETag для списка данных"""
-    content = json.dumps(data, sort_keys=True, default=str)
+    content = json.dumps([get_tenant_id(), data], sort_keys=True, default=str)
     return hashlib.md5(content.encode()).hexdigest()
 
 
-def _set_cache_headers(response: Response, etag: str):
+def _set_cache_headers(response: Response, etag: str, *, max_age: int = 60):
     """Устанавливает заголовки кеширования"""
-    response.headers["Cache-Control"] = "public, max-age=60"
+    response.headers["Cache-Control"] = f"public, max-age={max_age}"
     response.headers["ETag"] = f'"{etag}"'
 
 
@@ -70,6 +71,8 @@ def list_catalog_products(
     ),
     response: Response = None,
 ) -> list[ProductPublic]:
+    if response is not None:
+        response.headers.append("Vary", "X-Tenant-Id")
     md = MetaData()
     price_min_value: Optional[float] = None
     price_max_value: Optional[float] = None
@@ -106,7 +109,9 @@ def list_catalog_products(
             t_products,
             t_categories.c.title.label("category_title"),
             t_categories.c.path.label("category_path"),
-        ).outerjoin(t_categories, t_products.c.category_id == t_categories.c.id)
+        ).outerjoin(t_categories, t_products.c.category_id == t_categories.c.id).where(
+            t_products.c.tenant_id == get_tenant_id()
+        )
 
         # Обрабатываем фильтры по атрибутам
         if filters:
@@ -408,12 +413,15 @@ def get_product_detail(
     response: Response = None,
 ) -> ProductDetail:
     """Получить детальную информацию о продукте"""
+    if response is not None:
+        response.headers.append("Vary", "X-Tenant-Id")
     md = MetaData()
 
     with session_scope() as s:
         t_products = Table("products", md, autoload_with=s.bind)
         t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
+        t_stocks = Table("stocks", md, autoload_with=s.bind)
         t_categories = Table("categories", md, autoload_with=s.bind)
 
         # Получаем продукт с информацией о категории
@@ -428,7 +436,7 @@ def get_product_detail(
                     t_categories, t_products.c.category_id == t_categories.c.id
                 )
             )
-            .where(t_products.c.id == product_id)
+            .where(t_products.c.id == product_id, t_products.c.tenant_id == get_tenant_id())
         )
 
         product_row = s.execute(stmt).mappings().first()
@@ -488,31 +496,24 @@ def get_product_detail(
                 # Простое значение - нормализуем в slug
                 processed_attributes[key] = normalize_slug(str(value))
 
-        # Получаем минимальную цену
-        min_price_stmt = (
-            select(func.min(t_prices.c.amount))
-            .select_from(t_prices)
-            .where(
-                t_prices.c.offer_id.in_(
-                    select(t_offers.c.id).where(t_offers.c.product_id == product_id)
-                )
-            )
-            .where(t_prices.c.price_type == "regular")
-        )
-        min_price_amount = s.execute(min_price_stmt).scalar()
-
-        min_price = None
-        if min_price_amount is not None:
-            min_price = Money(amount=float(min_price_amount), currency="RUB")
-
         # Получаем все офферы продукта
         offers_stmt = (
-            select(t_offers, t_prices.c.amount.label("price_amount"))
-            .select_from(
-                t_offers.outerjoin(t_prices, t_offers.c.id == t_prices.c.offer_id)
+            select(
+                t_offers,
+                t_prices.c.amount.label("price_amount"),
+                t_prices.c.currency.label("price_currency"),
+                t_prices.c.updated_at.label("price_updated_at"),
+                t_stocks.c.qty.label("stock_qty"),
             )
+            .outerjoin(t_prices, and_(
+                t_offers.c.id == t_prices.c.offer_id,
+                t_prices.c.price_type == "regular",
+            ))
+            .outerjoin(t_stocks, and_(
+                t_stocks.c.offer_id == t_offers.c.id,
+                t_stocks.c.warehouse_id == "main",
+            ))
             .where(t_offers.c.product_id == product_id)
-            .where(t_prices.c.price_type == "regular")
         )
 
         offers_rows = s.execute(offers_stmt).mappings().all()
@@ -569,8 +570,8 @@ def get_product_detail(
                     offer_id=offer_data["id"],
                     price_type="regular",
                     amount=float(price_amount),
-                    currency="RUB",
-                    updated_at=offer_data.get("updated_at"),
+                    currency=offer_data["price_currency"],
+                    updated_at=offer_data["price_updated_at"],
                 )
 
             # Рендерим описание оффера
@@ -581,6 +582,7 @@ def get_product_detail(
                     description_md
                 )
 
+            available_quantity = max(0.0, float(offer_data["stock_qty"] or 0))
             offers.append(
                 OfferPublic(
                     id=offer_data["id"],
@@ -588,6 +590,8 @@ def get_product_detail(
                     sku=offer_data["sku"],
                     updated_at=offer_data.get("updated_at"),
                     price=price,
+                    in_stock=available_quantity > 0,
+                    available_quantity=available_quantity,
                     images=offer_images,
                     videos=offer_videos,
                     attributes=processed_offer_attributes,
@@ -595,6 +599,13 @@ def get_product_detail(
                     description_html=description_html,
                 )
             )
+
+        cheapest = min(
+            (offer.price for offer in offers if offer.price is not None),
+            key=lambda price: (price.amount, price.currency),
+            default=None,
+        )
+        min_price = Money(amount=cheapest.amount, currency=cheapest.currency) if cheapest else None
 
         # Рендерим описание продукта
         description_md = product_data.get("description_md")
@@ -604,19 +615,7 @@ def get_product_detail(
                 description_md
             )
 
-        # Устанавливаем заголовки кеширования
-        if response:
-            etag_data = {
-                "id": product_data["id"],
-                "updated_at": product_data["updated_at"].isoformat()
-                if product_data.get("updated_at")
-                else None,
-                "offers_count": len(offers),
-            }
-            etag = _generate_etag([etag_data])
-            _set_cache_headers(response, etag)
-
-        return ProductDetail(
+        detail = ProductDetail(
             id=product_data["id"],
             external_id=product_data.get("external_id"),
             title=product_data["title"],
@@ -631,30 +630,46 @@ def get_product_detail(
             description_html=description_html,
             offers=offers,
         )
+        if response is not None:
+            _set_cache_headers(response, _generate_etag([detail.model_dump()]), max_age=0)
+        return detail
 
 
 @router.get(
     "/catalog/offers",
     summary="Public catalog offers / Публичный каталог предложений",
     description=(
-        "English: Offers from DB (no auth). Filter by product_id. Includes price.\n\n"
-        "Русский: Предложения из БД (без авторизации). Фильтр по product_id. Включает цену."
+        "English: Offers from DB (no auth). Filter by product_id. Includes price and main warehouse availability.\n\n"
+        "Русский: Предложения из БД (без авторизации). Фильтр по product_id. Включает цену и наличие на основном складе."
     ),
     response_model=list[OfferPublic],
 )
 def list_catalog_offers(
     product_id: Optional[str] = Query(default=None), response: Response = None
 ) -> list[OfferPublic]:
+    if response is not None:
+        response.headers.append("Vary", "X-Tenant-Id")
     md = MetaData()
     with session_scope() as s:
         t_offers = Table("offers", md, autoload_with=s.bind)
         t_prices = Table("prices", md, autoload_with=s.bind)
+        t_stocks = Table("stocks", md, autoload_with=s.bind)
 
-        # JOIN с ценами для получения актуальной цены
+        t_products = Table("products", md, autoload_with=s.bind)
         stmt = (
-            select(t_offers, t_prices)
-            .outerjoin(t_prices, t_offers.c.id == t_prices.c.offer_id)
-            .where(t_prices.c.price_type == "regular")  # только обычные цены
+            select(t_offers, t_prices.c.price_type, t_prices.c.amount, t_prices.c.currency,
+                   t_prices.c.updated_at.label("price_updated_at"),
+                   t_stocks.c.qty.label("stock_qty"))
+            .join(t_products, t_offers.c.product_id == t_products.c.id)
+            .outerjoin(t_prices, and_(
+                t_offers.c.id == t_prices.c.offer_id,
+                t_prices.c.price_type == "regular",
+            ))
+            .outerjoin(t_stocks, and_(
+                t_stocks.c.offer_id == t_offers.c.id,
+                t_stocks.c.warehouse_id == "main",
+            ))
+            .where(t_products.c.tenant_id == get_tenant_id())
         )
 
         if product_id:
@@ -678,7 +693,7 @@ def list_catalog_offers(
                     price_type=offer_data.get("price_type", "regular"),
                     amount=float(offer_data["amount"]),
                     currency=offer_data.get("currency", "RUB"),
-                    updated_at=offer_data.get("updated_at"),
+                    updated_at=offer_data["price_updated_at"],
                 )
 
             # Обрабатываем атрибуты
@@ -713,6 +728,7 @@ def list_catalog_offers(
 
             # Удаляем поля цены и медиа из данных предложения
             fields_to_remove = [
+                "price_updated_at",
                 "price_type",
                 "amount",
                 "currency",
@@ -723,11 +739,14 @@ def list_catalog_offers(
             for field in fields_to_remove:
                 offer_data.pop(field, None)
 
+            available_quantity = max(0.0, float(offer_data.pop("stock_qty") or 0))
             result.append(
                 OfferPublic(
                     **offer_data,
                     attributes=attributes,
                     price=price,
+                    in_stock=available_quantity > 0,
+                    available_quantity=available_quantity,
                     images=images,
                     videos=videos,
                 )
@@ -736,6 +755,6 @@ def list_catalog_offers(
         # Устанавливаем заголовки кеширования
         if response:
             etag = _generate_etag([item.model_dump() for item in result])
-            _set_cache_headers(response, etag)
+            _set_cache_headers(response, etag, max_age=0)
 
         return result

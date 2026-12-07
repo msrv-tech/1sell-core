@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from ..media_config import media_config
+from ..media_scope import owns_media_key
+from ..mw.tenant import get_tenant_id, integration_access_mode
+from ..s3_client import get_s3_client
 
 
 router = APIRouter(prefix="/media", tags=["media"])
@@ -13,6 +16,7 @@ router = APIRouter(prefix="/media", tags=["media"])
 
 @router.get(
     "/{file_path:path}",
+    response_model=None,
     summary="Получить медиа файл",
     description=(
         "English: Serves media files in local mode.\n\n"
@@ -26,8 +30,22 @@ router = APIRouter(prefix="/media", tags=["media"])
 def get_media_file(
     file_path: str,
     request: Request,
-) -> FileResponse:
+) -> Response:
     """Отдает медиа файл в локальном режиме"""
+    if integration_access_mode() == "saas":
+        if not owns_media_key(file_path, get_tenant_id()):
+            raise HTTPException(404, detail="media_not_found")
+        if media_config.is_s3_backend():
+            client = get_s3_client()
+            if client is None or not client.object_exists(file_path):
+                raise HTTPException(404, detail="media_not_found")
+            return RedirectResponse(
+                client.s3_client.generate_presigned_url(
+                    "get_object", Params={"Bucket": client.bucket, "Key": file_path}, ExpiresIn=60,
+                ),
+                headers={"Cache-Control": "private, no-store"},
+            )
+
     # Проверяем, что используется локальный режим
     if not media_config.is_local_backend():
         raise HTTPException(

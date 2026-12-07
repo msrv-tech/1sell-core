@@ -1,9 +1,39 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from src.core.app import create_app
 
 
 client = TestClient(create_app())
+
+
+@pytest.mark.parametrize(
+    ("env", "enabled"),
+    [("test", True), ("dev", True), ("production", False), (None, False)],
+)
+def test_demo_oauth_route_registration_and_auth_config(monkeypatch, env, enabled):
+    if env is None:
+        monkeypatch.delenv("ENV", raising=False)
+    else:
+        monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("OAUTH_PROVIDERS", "google,vk")
+    monkeypatch.setenv("AUTH_MODE", "otp+password")
+
+    app = create_app()
+    oauth_paths = {
+        f"/api/v1/auth/{provider}/{action}"
+        for provider in ("google", "vk", "oauth/{provider}")
+        for action in ("start", "callback")
+    }
+    get_paths = {
+        path for path, operations in app.openapi()["paths"].items() if "get" in operations
+    }
+    assert get_paths & oauth_paths == (oauth_paths if enabled else set())
+
+    response = TestClient(app).get("/api/v1/meta/auth-config")
+    assert response.status_code == 200
+    assert response.json()["oauth_providers"] == (["google", "vk"] if enabled else [])
+    assert response.json()["auth_mode"] == "otp+password"
 
 
 class TestOAuthGoogle:
