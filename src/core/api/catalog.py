@@ -267,9 +267,9 @@ def list_catalog_products(
         elif sort == "updated_asc":
             order_clause = t_products.c.updated_at.asc().nullslast()
         elif sort == "title_asc":
-            order_clause = t_products.c.title.asc().nullslast()
+            order_clause = t_products.c.title.collate("C").asc().nullslast()
         elif sort == "title_desc":
-            order_clause = t_products.c.title.desc().nullslast()
+            order_clause = t_products.c.title.collate("C").desc().nullslast()
         elif sort in ["price_asc", "price_desc"]:
             # Для сортировки по цене используем подзапрос для получения минимальной цены
             min_price_subquery = (
