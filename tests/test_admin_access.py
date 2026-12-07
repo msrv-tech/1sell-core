@@ -1,6 +1,7 @@
 import re
 from contextlib import contextmanager
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -92,6 +93,7 @@ async def test_operator_forms_require_csrf(operator_client, monkeypatch, admin_r
         ("/admin/keys/create", {"role": "read"}),
         ("/admin/keys/disable", {"key": reference}),
         ("/admin/tenants/create", {"id": "T1", "name": "Tenant One"}),
+        ("/admin/tenants/state", {"tenant_id": "T1", "enabled": "false"}),
     ):
         response = await operator_client.post(
             path, data=data, auth=auth, headers={"Origin": "https://other.invalid"}
@@ -100,6 +102,7 @@ async def test_operator_forms_require_csrf(operator_client, monkeypatch, admin_r
     keys.create.assert_not_called()
     keys.set_enabled.assert_not_called()
     tenants.create.assert_not_called()
+    tenants.set_enabled.assert_not_called()
 
     response = await operator_client.post(
         "/admin/keys/disable",
@@ -109,3 +112,51 @@ async def test_operator_forms_require_csrf(operator_client, monkeypatch, admin_r
     )
     assert response.status_code == 303
     keys.set_enabled.assert_called_once_with("stored-integration-secret", False)
+
+
+async def test_operator_can_change_tenant_state(operator_client, monkeypatch, admin_repositories):
+    _, tenants = admin_repositories
+    monkeypatch.setenv("CORE_OPERATOR_PASSWORD", "operator-secret")
+    auth = ("operator", "operator-secret")
+    tenants.list_all.return_value = [{"id": "shop-a", "name": "Shop A", "enabled": True}]
+    tenants.set_enabled.side_effect = [1, 1, 0]
+    page = await operator_client.get("/admin/tenants", auth=auth)
+    assert "action='/admin/tenants/state'" in page.text
+    assert "<button>Disable</button>" in page.text
+    token = re.search(r"name='csrf_token' value='([^']+)'", page.text)[1]
+    for tenant, enabled, status in (
+        ("shop-a", "false", 303), ("shop-a", "true", 303), ("unknown", "false", 404)
+    ):
+        response = await operator_client.post(
+            "/admin/tenants/state", auth=auth, follow_redirects=False,
+            data={"tenant_id": tenant, "enabled": enabled, "csrf_token": token},
+        )
+        assert response.status_code == status
+    assert [entry.args for entry in tenants.set_enabled.call_args_list] == [
+        ("shop-a", False), ("shop-a", True), ("unknown", False),
+    ]
+
+
+async def test_tenant_state_controls_storefront_availability(operator_client, monkeypatch):
+    tenant_id = f"operator-shop-{uuid4().hex[:12]}"
+    host = tenant_id + ".example.test"
+    monkeypatch.setenv("CORE_OPERATOR_PASSWORD", "operator-secret")
+    monkeypatch.setenv("INTEGRATION_ACCESS_MODE", "saas")
+    monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", f'{{"{host}":"{tenant_id}"}}')
+    auth = ("operator", "operator-secret")
+    page = await operator_client.get("/admin/tenants", auth=auth)
+    token = re.search(r"name='csrf_token' value='([^']+)'", page.text)[1]
+    response = await operator_client.post(
+        "/admin/tenants/create", auth=auth, follow_redirects=False,
+        data={"id": tenant_id, "name": "Operator test shop", "csrf_token": token},
+    )
+    assert response.status_code == 303
+
+    for enabled, expected in (("true", 200), ("false", 404), ("true", 200)):
+        response = await operator_client.post(
+            "/admin/tenants/state", auth=auth, follow_redirects=False,
+            data={"tenant_id": tenant_id, "enabled": enabled, "csrf_token": token},
+        )
+        assert response.status_code == 303
+        response = await operator_client.get("/api/v1/catalog/products", headers={"Host": host})
+        assert response.status_code == expected

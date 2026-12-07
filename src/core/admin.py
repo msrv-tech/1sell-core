@@ -400,18 +400,25 @@ def admin_audit_export(
 def admin_tenants(secret: bytes = Depends(_operator_secret)) -> str:
     with session_scope() as s:
         tenants = TenantsRepository(s).list_all()
+    csrf = _csrf_field(secret)
     rows = "".join(
-        f"<tr><td>{escape(t['id'])}</td><td>{escape(t['name'])}</td><td>{'yes' if t['enabled'] else 'no'}</td></tr>" for t in tenants
+        f"<tr><td>{escape(t['id'])}</td><td>{escape(t['name'])}</td><td>{'yes' if t['enabled'] else 'no'}</td>"
+        "<td><form method='post' action='/admin/tenants/state'>"
+        f"{csrf}<input type='hidden' name='tenant_id' value='{escape(t['id'])}'/>"
+        f"<input type='hidden' name='enabled' value='{'false' if t['enabled'] else 'true'}'/>"
+        f"<button>{'Disable' if t['enabled'] else 'Enable'}</button></form></td></tr>"
+        for t in tenants
     )
     return (
         "<!doctype html><html><head><meta charset='utf-8'><title>Tenants</title></head><body>"
         "<h1>Tenants</h1>"
-        f"<form method='post' action='/admin/tenants/create'>{_csrf_field(secret)}ID: <input name='id'/> Name: <input name='name'/> <button>Create</button></form>"
+        f"<form method='post' action='/admin/tenants/create'>{csrf}ID: <input name='id'/> Name: <input name='name'/> <button>Create</button></form>"
         "<h2>Invite first shop owner</h2>"
-        f"<form method='post' action='/admin/seller/invitations'>{_csrf_field(secret)}"
+        f"<form method='post' action='/admin/seller/invitations'>{csrf}"
         "Tenant: <input name='tenant_id' required maxlength='128'/> "
         "Email: <input name='email' type='email' required/> <button>Issue invitation</button></form>"
-        "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>ID</th><th>Name</th><th>Enabled</th></tr></thead>"
+        "<table border='1' cellspacing='0' cellpadding='6'>"
+        "<thead><tr><th>ID</th><th>Name</th><th>Enabled</th><th>Action</th></tr></thead>"
         f"<tbody>{rows}</tbody></table>"
         "<p><a href='/admin'>Back</a></p>"
         "</body></html>"
@@ -425,6 +432,14 @@ def admin_tenants_create(id: str = Form(...), name: str = Form(...)):
         s.commit()
     return RedirectResponse(url="/admin/tenants", status_code=303)
 
+
+
+@router.post("/admin/tenants/state", dependencies=[Depends(_verify_csrf)])
+def admin_tenants_state(tenant_id: str = Form(min_length=1, max_length=128), enabled: bool = Form(...)):
+    with session_scope() as s:
+        if not TenantsRepository(s).set_enabled(tenant_id, enabled):
+            raise HTTPException(status_code=404, detail="tenant_not_found")
+    return RedirectResponse(url="/admin/tenants", status_code=303)
 
 
 @router.post("/admin/seller/invitations", dependencies=[Depends(_verify_csrf)], status_code=201)
