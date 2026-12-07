@@ -29,7 +29,7 @@ class OfferBatchRepository(BatchRepository):
             values["attributes"] = {}
         if not sku_slot_available(self.session, self.tenant_id, offer.product_id, offer.sku):
             raise HostingSkuLimitReached
-        self.upsert(
+        return self.upsert(
             "offers", {"product_id": offer.product_id, "sku": offer.sku},
             values, offer.updated_at, id=offer.id or uuid4().hex,
         )
@@ -68,9 +68,9 @@ class OfferBatchRepository(BatchRepository):
         table = self.table(name)
         values["updated_at"] = updated_at if updated_at is not None else func.clock_timestamp()
         statement = insert(table).values(**key, **values, **insert_only)
-        self.session.execute(
+        return self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=[table.c[field] for field in key],
                 set_={field: statement.excluded[field] for field in values},
-            )
-        )
+            ).returning(table.c.id)
+        ).scalar_one()

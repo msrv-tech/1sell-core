@@ -6,6 +6,7 @@ from sqlalchemy import text
 from src.core import db
 from src.core.app import create_app
 from src.core.payments.checkout_config import CheckoutPaymentConfig
+from src.core.services.hosting import HostingPlan, SKU_LIMITS
 
 from test_seller_memberships import seller_shops
 
@@ -81,3 +82,67 @@ def test_seller_operations_are_shop_and_role_scoped(seller_shops, monkeypatch):
             with db.session_scope(tenant_id=shop) as session:
                 session.execute(text("DELETE FROM orders WHERE tenant_id = :tenant"), {"tenant": shop})
                 session.execute(text("DELETE FROM products WHERE tenant_id = :tenant"), {"tenant": shop})
+
+
+def test_seller_publishes_priced_stocked_variant_atomically(seller_shops, monkeypatch):
+    (shop_a, shop_b), accounts = seller_shops
+    with db.session_scope(tenant_id=shop_a) as session:
+        role = session.scalar(text("SELECT current_user"))
+    with db._engine.begin() as conn:
+        conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON products, offers, prices, stocks TO {role}")
+        conn.exec_driver_sql(f"GRANT SELECT ON hosting_invoices, tenant_hosting_plans, agent_stock_reservations, "
+                             f"agent_stock_reservation_items TO {role}")
+        conn.exec_driver_sql(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {role}")
+    monkeypatch.setitem(SKU_LIMITS, HostingPlan.FREE, 1)
+    monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", json.dumps({
+        "shop-a.example.test": shop_a, "shop-b.example.test": shop_b,
+    }))
+    with db.session_scope(tenant_id=shop_a) as session:
+        session.execute(text("""
+            INSERT INTO seller_memberships (tenant_id, user_id, role)
+            VALUES (:tenant, :user, 'owner')
+        """), {"tenant": shop_a, "user": accounts["owner_a"][1]})
+
+    url = f"/api/v1/seller/shops/{shop_a}/catalog"
+    payload = {
+        "external_id": "demo-variant", "title": "Synthetic variant",
+        "offer": {"sku": "SHOP-SKU", "price": "2490.50", "stock": 3},
+    }
+    owner = accounts["owner_a"][2]
+    client = TestClient(create_app())
+    try:
+        assert client.put(url, headers=accounts["owner_b"][2], json=payload).status_code == 403
+        assert client.put(url, headers=owner, json={
+            **payload, "offer": {**payload["offer"], "price": "12.345"},
+        }).status_code == 422
+        for _ in range(2):
+            response = client.put(url, headers=owner, json=payload)
+            assert response.status_code == 200, response.text
+
+        rejected = client.put(url, headers=owner, json={**payload, "external_id": "over-quota"})
+        assert rejected.status_code == 409
+        metadata = {k: payload[k] for k in ("external_id", "title")}
+        assert client.put(url, headers=owner, json=metadata).json() == metadata
+        products = client.get(url, headers=owner).json()
+        assert [p["external_id"] for p in products] == [payload["external_id"]]
+
+        listing = "/api/v1/catalog/offers"
+        offers = client.get(listing, headers={"Host": "shop-a.example.test"}).json()
+        assert len(offers) == 1
+        assert offers[0]["sku"] == payload["offer"]["sku"]
+        assert offers[0]["price"]["amount"] == 2490.50
+        assert offers[0]["price"]["currency"] == "RUB"
+        assert offers[0]["available_quantity"] == 3
+        assert client.get(listing, headers={"Host": "shop-b.example.test"}).json() == []
+    finally:
+        with db.session_scope(tenant_id=shop_a) as session:
+            for table in ("prices", "stocks"):
+                session.execute(text(f"""
+                    DELETE FROM {table} WHERE offer_id IN (
+                        SELECT o.id FROM offers o JOIN products p ON p.id=o.product_id WHERE p.tenant_id=:tenant
+                    )
+                """), {"tenant": shop_a})
+            session.execute(text("""
+                DELETE FROM offers WHERE product_id IN (SELECT id FROM products WHERE tenant_id=:tenant)
+            """), {"tenant": shop_a})
+            session.execute(text("DELETE FROM products WHERE tenant_id=:tenant"), {"tenant": shop_a})

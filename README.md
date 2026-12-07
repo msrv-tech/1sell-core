@@ -106,7 +106,7 @@ BFF передаёт пользовательский access token из API вх
 | Метод и путь | Операция |
 | --- | --- |
 | `GET /catalog` | Список товаров с `limit` и `offset` |
-| `PUT /catalog` | Создать товар или обновить его название по `external_id`. JSON с `external_id` и `title` |
+| `PUT /catalog` | Создать товар или обновить его название по `external_id`. JSON с `external_id` и `title`. Дополнительный объект `offer` с `sku`, `price` и `stock` сохраняет вариант, базовую цену в RUB и остаток на основном складе в одной транзакции. |
 | `GET /orders` | Заказы с сохранённой доставкой, параметры `limit` и `offset` |
 | `PATCH /orders/{order_id}/fulfillment` | Переходы от `paid` к `packed`, `shipped` и `delivered`. JSON с `status` |
 | `GET /orders/export` | Выгрузка владельцу без адреса доставки, ответ `{orders,next_offset}` |

@@ -2,20 +2,26 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import text
 
 from ..db import session_scope
 from ..mw.auth import SELLER_PREFIX
 from ..mw.tenant import verified_domains
 from ..payments.checkout_config import resolve_checkout_payment
+from ..repositories.agent_stock import WAREHOUSE
+from ..repositories.offer_batch import OfferBatchRepository
 from ..repositories.products_batch import ProductBatchRepository
 from ..services import hosting
 from ..services.seller_memberships import lock_active_shop, require_membership, seller_error
+from .offers_batch import OfferModel
+from .prices_batch import PriceModel
 from .seller_memberships import SellerUser, TenantId
+from .stocks_batch import StockModel
 
 router = APIRouter(prefix=f"{SELLER_PREFIX}/shops", tags=["seller"])
 Page = Annotated[int, Query(ge=1, le=100)]
@@ -23,12 +29,23 @@ Offset = Annotated[int, Query(ge=0)]
 
 
 @contextmanager
-def seller_session(tenant_id, user_id, operation, *, write=False):
+def seller_session(tenant_id, user_id, operation, *, write=False, allocate_sku=False):
     with session_scope(tenant_id=tenant_id) as session:
+        if allocate_sku:
+            # Checkout also takes the hosting lock before locking inventory.
+            hosting.lock_hosting(session, tenant_id)
         if write:
             lock_active_shop(session, tenant_id)
         require_membership(session, tenant_id, user_id, operation)
         yield session
+
+
+class StorefrontOfferEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sku: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    stock: int = Field(ge=0, le=999_999_999, strict=True)
 
 
 class ProductEdit(BaseModel):
@@ -36,6 +53,7 @@ class ProductEdit(BaseModel):
 
     external_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    offer: StorefrontOfferEdit | None = None
 
 
 @router.get("/{tenant_id}/catalog")
@@ -51,11 +69,20 @@ def catalog(tenant_id: TenantId, user_id: SellerUser, limit: Page = 50, offset: 
 
 @router.put("/{tenant_id}/catalog")
 def save_product(tenant_id: TenantId, user_id: SellerUser, product: ProductEdit):
-    with seller_session(tenant_id, user_id, "catalog.write", write=True) as session:
-        ProductBatchRepository(session, tenant_id).upsert(
+    offer = product.offer
+    with seller_session(tenant_id, user_id, "catalog.write", write=True, allocate_sku=offer is not None) as session:
+        product_id = ProductBatchRepository(session, tenant_id).upsert(
             product.external_id, None, {"title": product.title, "updated_at": datetime.now(timezone.utc)},
         )
-        return product
+        if offer is not None:
+            repository = OfferBatchRepository(session, tenant_id, "seller:catalog")
+            try:
+                offer_id = repository.upsert_offer(OfferModel(product_id=product_id, sku=offer.sku))
+            except hosting.HostingSkuLimitReached as exc:
+                raise seller_error(409, "hosting_sku_limit_reached") from exc
+            repository.upsert_price(PriceModel(offer_id=offer_id, price_type="regular", amount=offer.price, currency="RUB"))
+            repository.upsert_stock(StockModel(offer_id=offer_id, warehouse_id=WAREHOUSE, qty=offer.stock))
+    return product.model_dump(mode="json", exclude_none=True)
 
 
 @router.get("/{tenant_id}/orders")
