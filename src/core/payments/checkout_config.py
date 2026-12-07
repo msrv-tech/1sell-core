@@ -33,8 +33,9 @@ def _legacy_yookassa(tenant_id: str) -> YooKassaTestConnector:
 
 
 def _configured_yookassa(config: CheckoutPaymentConfig) -> YooKassaTestConnector:
+    sandbox_enabled = dev_payments_enabled() or os.getenv("YOOKASSA_TEST_ENABLED") == "1"
     if (
-        not dev_payments_enabled()
+        not sandbox_enabled
         or not isinstance(config.secret_ref, str)
         or not _SECRET_REF.fullmatch(config.secret_ref)
         or config.secret_ref == LEGACY_SECRET_REF

@@ -6,8 +6,9 @@ import pytest
 from sqlalchemy import text
 
 from src.core.db import session_scope
-from src.core.payments.checkout_config import resolve_checkout_payment, reserved_yookassa
-from src.core.payments.connectors.yookassa import YooKassaTestConnector
+from src.core.payments.checkout_config import resolve_checkout_payment, resolve_storefront_payment, reserved_yookassa
+from src.core.payments.connectors import get_connector
+from src.core.payments.connectors.yookassa import YooKassaError, YooKassaTestConnector
 
 from test_agent_checkout import checkout
 from test_agent_yookassa_purchase import buy, sandbox_checkout
@@ -89,6 +90,45 @@ def test_emulator_and_malformed_config(monkeypatch):
     monkeypatch.setenv("AGENT_TENANT_PAYMENT_CONFIG", "invalid json")
     with pytest.raises(ValueError, match="payment_provider_unavailable"):
         resolve_checkout_payment("shop-a", currency="RUB")
+
+
+def test_production_settings_allow_only_explicit_verified_test_shop(profiles, monkeypatch):
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("YOOKASSA_TEST_ENABLED", raising=False)
+    with pytest.raises(ValueError, match="payment_provider_unavailable"):
+        resolve_storefront_payment("shop-a", order_id="order-1", currency="RUB")
+
+    monkeypatch.setenv("YOOKASSA_TEST_ENABLED", "1")
+    with pytest.raises(ValueError, match="payment_provider_unavailable"):
+        get_connector("dev")
+    with pytest.raises(ValueError, match="payment_provider_unavailable"):
+        get_connector("yookassa-test")
+
+    calls = []
+    test_shop = True
+
+    def handle(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"account_id": "101", "test": test_shop})
+
+    mock_yookassa(monkeypatch, handle)
+    web_config = resolve_storefront_payment("shop-a", order_id="order-1", currency="RUB")
+    assert web_config.return_url == "https://shop-a.example/return?order_id=order-1"
+    assert resolve_checkout_payment("shop-a", currency="RUB").shop_id == "101"
+    test_shop = False
+    with pytest.raises(YooKassaError, match="yookassa_test_shop_required"):
+        resolve_checkout_payment("shop-a", currency="RUB")
+
+    reservation = SimpleNamespace(
+        tenant_id="shop-a", payment_secret_ref=web_config.secret_ref,
+        payment_shop_id=web_config.shop_id, payment_return_url=web_config.return_url,
+    )
+    with pytest.raises(YooKassaError, match="yookassa_test_shop_required"):
+        reserved_yookassa(reservation).create_intent(
+            payment_id="pi_test", order_id="order-1", amount=12, currency="RUB", metadata={},
+        )
+    assert calls == [("GET", "/v3/me")] * 3
 
 
 def test_legacy_reservation_without_secret_reference(monkeypatch):
