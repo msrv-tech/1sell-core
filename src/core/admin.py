@@ -14,7 +14,7 @@ from fastapi.security import HTTPBasic
 from pydantic import EmailStr
 
 from .db import session_scope
-from .repositories.api_keys import ApiKeysRepository
+from .repositories.api_keys import ApiKeysRepository, connector_channel
 from .repositories.tenants import TenantsRepository
 from .mw.tenant import integration_access_mode
 from .services import seller_memberships as sellers
@@ -123,7 +123,8 @@ def admin_keys(secret: bytes = Depends(_operator_secret)) -> str:
         "<!doctype html><html><head><meta charset='utf-8'><title>API Keys</title></head><body>"
         "<h1>API Keys</h1>"
         f"<form method='post' action='/admin/keys/create'>{csrf}"
-        "Role: <select name='role'><option>read</option><option>write</option><option>readwrite</option></select>"
+        "Role: <select name='role'><option>read</option><option>write</option><option>readwrite</option><option>connector</option></select>"
+        " Connector channel: <input name='channel' maxlength='48'/>"
         " Tenant: <select name='tenant_id'><option value=''>-</option>" + tenant_options + "</select>"
         "<button>Create</button></form>"
         "<table border='1' cellspacing='0' cellpadding='6'><thead><tr><th>Key</th><th>Role</th><th>Tenant</th><th>Enabled</th><th>Actions</th></tr></thead>"
@@ -134,11 +135,16 @@ def admin_keys(secret: bytes = Depends(_operator_secret)) -> str:
 
 
 @router.post("/admin/keys/create", dependencies=[Depends(_verify_csrf)])
-def admin_keys_create(role: str = Form(...), tenant_id: str = Form(default="")):
+def admin_keys_create(role: str = Form(...), tenant_id: str = Form(default=""), channel: str = Form(default="")):
     key = secrets.token_urlsafe(24)
+    if role == "connector":
+        role = f"connector:{channel}"
+        if connector_channel(role) is None:
+            raise HTTPException(status_code=422, detail="invalid_connector_channel")
     with session_scope() as s:
-        if integration_access_mode() == "saas":
-            if role not in {"read", "write", "readwrite"}:
+        scoped_connector = connector_channel(role) is not None
+        if scoped_connector or integration_access_mode() == "saas":
+            if not scoped_connector and role not in {"read", "write", "readwrite"}:
                 raise HTTPException(status_code=422, detail="invalid_role")
             if not tenant_id or not TenantsRepository(s).is_enabled(tenant_id):
                 raise HTTPException(status_code=422, detail="active_tenant_required")

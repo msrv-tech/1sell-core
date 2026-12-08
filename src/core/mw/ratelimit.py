@@ -8,7 +8,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .auth import BILLING_PREFIX, SELLER_PREFIX, is_buyer_order_request
+from .auth import BILLING_PREFIX, JOBS_PREFIX, SELLER_PREFIX, is_buyer_order_request
 from .tenant import get_tenant_id, integration_access_mode
 
 
@@ -58,7 +58,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         api_key = None
         auth = request.headers.get("Authorization", "")
         private_bearer = (
-            path.startswith(("/api/v1/agent-checkout/", BILLING_PREFIX + "/", SELLER_PREFIX + "/"))
+            path == JOBS_PREFIX
+            or path.startswith(("/api/v1/agent-checkout/", BILLING_PREFIX + "/", JOBS_PREFIX + "/", SELLER_PREFIX + "/"))
             or is_buyer_order_request(request)
         )
         if not private_bearer and auth.startswith("Bearer ") and (

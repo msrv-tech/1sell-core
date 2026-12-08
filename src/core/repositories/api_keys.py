@@ -1,7 +1,17 @@
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import MetaData, Table, select, text, update
 from sqlalchemy.orm import Session
+
+
+CONNECTOR_CHANNEL = r"[a-z0-9][a-z0-9_-]{0,47}"
+
+
+def connector_channel(role: str) -> str | None:
+    match = re.fullmatch(f"connector:({CONNECTOR_CHANNEL})", role)
+    return match[1] if match else None
 
 
 class ApiKeysRepository:

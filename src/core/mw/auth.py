@@ -16,6 +16,7 @@ from .tenant import integration_access_mode, is_storefront_checkout, is_storefro
 
 SELLER_PREFIX = "/api/v1/seller"
 BILLING_PREFIX = "/internal/v1/billing"
+JOBS_PREFIX = "/internal/v1/jobs"
 
 
 def _load_keys() -> dict[str, str]:

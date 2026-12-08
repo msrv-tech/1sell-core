@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from ..db import session_scope
-from ..repositories.api_keys import ApiKeysRepository
+from ..repositories.api_keys import ApiKeysRepository, connector_channel
 from ..repositories.tenants import TenantsRepository
 from ..mw.tenant import integration_access_mode
 
@@ -44,8 +44,9 @@ def list_keys():
 def create_key(role: str, tenant_id: str | None = None):
     key = secrets.token_urlsafe(24)
     with session_scope() as s:
-        if integration_access_mode() == "saas":
-            if role not in {"read", "write", "readwrite"}:
+        scoped_connector = connector_channel(role) is not None
+        if scoped_connector or integration_access_mode() == "saas":
+            if not scoped_connector and role not in {"read", "write", "readwrite"}:
                 raise HTTPException(status_code=422, detail="invalid_role")
             if not tenant_id or not TenantsRepository(s).is_enabled(tenant_id):
                 raise HTTPException(status_code=422, detail="active_tenant_required")

@@ -154,6 +154,8 @@ def create_app() -> FastAPI:
 
     from .api.billing import router as billing_router
     app.include_router(billing_router)
+    from .api.connector_jobs import router as connector_jobs_router
+    app.include_router(connector_jobs_router)
 
     # Внутренние API
     try:
