@@ -1,17 +1,24 @@
 """Tenant-scoped operations for the seller cabinet."""
 
+import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
+from hashlib import sha256
+from io import BytesIO
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, File, Form, Query, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from ..db import session_scope
+from ..media_client import get_media_client
+from ..media_config import media_config
+from ..media_scope import lock_media_store, media_prefix, media_public_url
 from ..mw.auth import SELLER_PREFIX
-from ..mw.tenant import verified_domains
+from ..mw.tenant import integration_access_mode, verified_domains
 from ..payments.checkout_config import resolve_checkout_payment
 from ..repositories.agent_stock import WAREHOUSE
 from ..repositories.offer_batch import OfferBatchRepository
@@ -26,6 +33,7 @@ from .stocks_batch import StockModel
 router = APIRouter(prefix=f"{SELLER_PREFIX}/shops", tags=["seller"])
 Page = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
+PRODUCT_PHOTO_LIMIT = 900 * 1024
 
 
 @contextmanager
@@ -83,6 +91,68 @@ def save_product(tenant_id: TenantId, user_id: SellerUser, product: ProductEdit)
             repository.upsert_price(PriceModel(offer_id=offer_id, price_type="regular", amount=offer.price, currency="RUB"))
             repository.upsert_stock(StockModel(offer_id=offer_id, warehouse_id=WAREHOUSE, qty=offer.stock))
     return product.model_dump(mode="json", exclude_none=True)
+
+
+def prepare_product_photo(file: UploadFile) -> bytes:
+    limit = min(PRODUCT_PHOTO_LIMIT, media_config.max_file_size)
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise seller_error(413, "seller_product_photo_too_large")
+    try:
+        with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as source:
+            if source.width * source.height > 20_000_000 or getattr(source, "is_animated", False):
+                raise ValueError("Unsupported photo dimensions or frames")
+            photo = ImageOps.exif_transpose(source)
+            photo.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            transparent = "A" in photo.getbands() or "transparency" in photo.info
+            photo = photo.convert("RGBA" if transparent else "RGB")
+            output = BytesIO()
+            photo.save(output, format="WEBP", quality=85)
+            return output.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise seller_error(422, "seller_product_photo_invalid") from exc
+
+
+@router.post("/{tenant_id}/catalog/photo")
+def upload_product_photo(
+    tenant_id: TenantId,
+    user_id: SellerUser,
+    external_id: Annotated[str, Form(min_length=1, max_length=128)],
+    photo: Annotated[UploadFile, File()],
+):
+    with seller_session(tenant_id, user_id, "catalog.write", write=True) as session:
+        products = ProductBatchRepository(session, tenant_id).products
+        product = session.execute(select(products.c.id, products.c.images).where(
+            products.c.tenant_id == tenant_id, products.c.external_id == external_id,
+        ).with_for_update()).one_or_none()
+        if product is None:
+            raise seller_error(404, "seller_product_not_found")
+
+        content = prepare_product_photo(photo)
+        folder = media_prefix(tenant_id) + f"seller-products/{sha256(str(product.id).encode()).hexdigest()}/"
+        key = folder + sha256(content).hexdigest() + ".webp"
+        url_prefix = f"/media/{folder}" if integration_access_mode() == "saas" else media_public_url(folder, tenant_id)
+        url = url_prefix + key.removeprefix(folder)
+        images = product.images
+        if isinstance(images, str):
+            try:
+                images = json.loads(images)
+            except json.JSONDecodeError:
+                images = None
+        gallery = [url]
+        if isinstance(images, list):
+            gallery.extend(item for item in images if isinstance(item, str) and not item.startswith(url_prefix))
+
+        lock_media_store(session, tenant_id)
+        try:
+            get_media_client().write_object(key, content, "image/webp", tenant_id=tenant_id)
+        except OSError as exc:
+            raise seller_error(503, "seller_product_photo_storage_unavailable") from exc
+        if gallery != images:
+            session.execute(products.update().where(
+                products.c.tenant_id == tenant_id, products.c.id == product.id,
+            ).values(images=gallery, updated_at=datetime.now(timezone.utc)))
+    return {"url": url}
 
 
 @router.get("/{tenant_id}/orders")

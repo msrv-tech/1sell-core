@@ -11,7 +11,7 @@ from ..celery_app import celery_app
 from ..db import session_scope
 from ..media_client import get_media_client
 from ..media_config import media_config
-from ..media_scope import managed_media_key, media_prefix, owns_media_key
+from ..media_scope import lock_media_store, managed_media_key, media_prefix, owns_media_key
 from ..mw.tenant import integration_access_mode, tenant_var
 from ..repositories.tenants import maintenance_tenants
 from ..services.ttl_cleanup import cleanup_carts_once
@@ -141,6 +141,7 @@ def cleanup_orphaned_media() -> dict:
             try:
                 references = set()
                 with session_scope(tenant_id=tenant_id) as session:
+                    lock_media_store(session, tenant_id)
                     offer_fields = set(session.execute(text("""
                         SELECT attname FROM pg_catalog.pg_attribute
                         WHERE attrelid = to_regclass('offers')
@@ -161,15 +162,15 @@ def cleanup_orphaned_media() -> dict:
                             if isinstance(items, list):
                                 references.update(managed_media_key(url) for url in items if isinstance(url, str))
 
-                media_client = get_media_client()
-                prefix = root / media_prefix(tenant_id) if saas else root
-                for path in prefix.rglob("*"):
-                    key = path.relative_to(root).as_posix()
-                    if path.is_file() and key not in references and owns_media_key(key, tenant_id or "default"):
-                        try:
-                            deleted_count += int(media_client.delete_object(key))
-                        except Exception as exc:
-                            errors.append(f"Failed to delete {key}: {exc}")
+                    media_client = get_media_client()
+                    prefix = root / media_prefix(tenant_id) if saas else root
+                    for path in prefix.rglob("*"):
+                        key = path.relative_to(root).as_posix()
+                        if path.is_file() and key not in references and owns_media_key(key, tenant_id or "default"):
+                            try:
+                                deleted_count += int(media_client.delete_object(key))
+                            except Exception as exc:
+                                errors.append(f"Failed to delete {key}: {exc}")
             except Exception as exc:
                 fatal_errors.append(str(exc))
             finally:

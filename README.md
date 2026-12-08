@@ -107,6 +107,7 @@ BFF передаёт пользовательский access token из API вх
 | --- | --- |
 | `GET /catalog` | Список товаров с `limit` и `offset` |
 | `PUT /catalog` | Создать товар или обновить его название по `external_id`. JSON с `external_id` и `title`. Дополнительный объект `offer` с `sku`, `price` и `stock` сохраняет вариант, базовую цену в RUB и остаток на основном складе в одной транзакции. |
+| `POST /catalog/photo` | Заменить обложку сохранённого товара. Передайте `external_id` и файл `photo` как `multipart/form-data`. Принимаются JPEG, PNG и WebP до 900 КБ. Ответ содержит `url`. В SaaS путь `/media/…` открывается на домене магазина. |
 | `GET /orders` | Заказы с сохранённой доставкой, параметры `limit` и `offset` |
 | `PATCH /orders/{order_id}/fulfillment` | Переходы от `paid` к `packed`, `shipped` и `delivered`. JSON с `status` |
 | `GET /orders/export` | Выгрузка владельцу без адреса доставки, ответ `{orders,next_offset}` |

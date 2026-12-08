@@ -53,6 +53,14 @@ class MediaClient:
         result["public_url"] = self.get_public_url(object_key)
         return result
 
+    def write_object(self, object_key: str, data: bytes, content_type: str, *, tenant_id: str) -> None:
+        if not owns_media_key(object_key, tenant_id):
+            raise ValueError("Media does not belong to the store")
+        if self._local_client:
+            self._local_client.write_object(object_key, data)
+        elif not self._s3_client or self._s3_client.upload_object(object_key, data, content_type) is None:
+            raise OSError("Media storage write failed")
+
     def delete_object(self, object_key: str) -> bool:
         """Удаляет объект"""
         if not owns_media_key(object_key, get_tenant_id()):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import mimetypes
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional, Dict, Any
 from urllib.parse import urljoin
 
@@ -59,6 +60,19 @@ class LocalMediaClient:
         except Exception as e:
             print(f"Ошибка удаления файла {object_key}: {e}")
             return False
+
+    def write_object(self, object_key: str, data: bytes) -> None:
+        path = self.base_path / object_key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = None
+        try:
+            with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                temporary.write(data)
+            temporary_path.replace(path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
     
     def object_exists(self, object_key: str) -> bool:
         """Проверяет существование файла"""

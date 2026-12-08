@@ -1,12 +1,21 @@
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from sqlalchemy import text
+
 from .media_config import media_config
 from .mw.tenant import integration_access_mode, verified_domains
 
 
 def media_prefix(tenant_id: str) -> str:
     return f"tenants/{tenant_id.encode().hex()}/"
+
+
+def lock_media_store(session, tenant_id: str | None) -> None:
+    scope = tenant_id if integration_access_mode() == "saas" else ""
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {
+        "key": f"1sell:media:{scope}",
+    })
 
 
 def owns_media_key(key: str, tenant_id: str) -> bool:
@@ -40,7 +49,9 @@ def media_public_url(key: str, tenant_id: str) -> str:
 def managed_media_key(url: str) -> str | None:
     target = urlsplit(url)
     base = urlsplit(media_config.base_url)
-    if (target.scheme, target.netloc) == (base.scheme, base.netloc):
+    if not target.scheme and not target.netloc:
+        prefix = "/media/"
+    elif (target.scheme, target.netloc) == (base.scheme, base.netloc):
         prefix = base.path.rstrip("/") + "/"
     elif integration_access_mode() == "saas" and target.hostname in verified_domains():
         prefix = "/media/"

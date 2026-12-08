@@ -1,14 +1,79 @@
 import json
+from io import BytesIO
 
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import text
 
 from src.core import db
 from src.core.app import create_app
+from src.core.media_config import media_config
 from src.core.payments.checkout_config import CheckoutPaymentConfig
 from src.core.services.hosting import HostingPlan, SKU_LIMITS
+from src.core.tasks.cleanup import cleanup_orphaned_media
 
 from test_seller_memberships import seller_shops
+
+
+def test_seller_cover_replaces_photo_and_preserves_imported_gallery(seller_shops, monkeypatch, tmp_path):
+    (shop_a, shop_b), accounts = seller_shops
+    with db.session_scope(tenant_id=shop_a) as session:
+        role = session.scalar(text("SELECT current_user"))
+    with db._engine.begin() as conn:
+        conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON products TO {role}")
+        conn.exec_driver_sql(f"GRANT SELECT ON offers, categories, prices, stocks TO {role}")
+    monkeypatch.setattr(media_config, "local_path", str(tmp_path))
+    monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", json.dumps({
+        "shop-a.example.test": shop_a, "shop-b.example.test": shop_b,
+    }))
+    imported = "https://images.example.com/original.png"
+    with db.session_scope(tenant_id=shop_a) as session:
+        session.execute(text("""
+            INSERT INTO seller_memberships (tenant_id, user_id, role) VALUES (:tenant, :user, 'owner')
+        """), {"tenant": shop_a, "user": accounts["owner_a"][1]})
+        session.execute(text("""
+            INSERT INTO products (id, tenant_id, external_id, title, images)
+            VALUES (:tenant, :tenant, 'photo-item', 'Photo item', :images)
+        """), {"tenant": shop_a, "images": json.dumps([imported])})
+    client = TestClient(create_app())
+    upload = f"/api/v1/seller/shops/{shop_a}/catalog/photo"
+    shop_host = {"Host": "shop-a.example.test"}
+    foreign_host = {"Host": "shop-b.example.test"}
+    owner = accounts["owner_a"][2]
+
+    def png(color):
+        output = BytesIO()
+        Image.new("RGB", (12, 8), color).save(output, format="PNG")
+        return output.getvalue()
+
+    def post(data, headers=owner):
+        return client.post(upload, headers=headers, data={"external_id": "photo-item"}, files={
+            "photo": ("cover.png", data, "image/png"),
+        })
+
+    try:
+        assert post(png("blue"), accounts["owner_b"][2]).status_code == 403
+        assert post(b"not an image").status_code == 422
+        assert post(b"0" * (900 * 1024 + 1)).status_code == 413
+        assert not list(tmp_path.iterdir())
+        saved = post(png("blue"))
+        assert saved.status_code == 200, saved.text
+        first = saved.json()["url"]
+        assert first.startswith(f"/media/tenants/{shop_a.encode().hex()}/")
+        assert post(png("blue")).json()["url"] == first
+        assert client.get(first, headers=shop_host).headers["content-type"] == "image/webp"
+        assert client.get(first, headers=foreign_host).status_code == 404
+        second = post(png("red")).json()["url"]
+        assert first != second
+        product = client.get(f"/api/v1/catalog/products/{shop_a}", headers=shop_host)
+        assert product.json()["images"] == [second, imported]
+        assert product.json()["primary_image_url"] == second
+        assert cleanup_orphaned_media()["deleted_count"] == 1
+        assert client.get(first, headers=shop_host).status_code == 404
+        assert client.get(second, headers=shop_host).status_code == 200
+    finally:
+        with db.session_scope(tenant_id=shop_a) as session:
+            session.execute(text("DELETE FROM products WHERE tenant_id=:tenant"), {"tenant": shop_a})
 
 
 def test_seller_operations_are_shop_and_role_scoped(seller_shops, monkeypatch):
