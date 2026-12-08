@@ -111,6 +111,14 @@ def test_otp_only_account_can_set_password(client, monkeypatch):
         "/api/v1/auth/signup", json={"email": email, "password": PASSWORD}
     )
     assert response.status_code == 200
+    assert _stored_hash(email) is None
+
+    monkeypatch.setattr(auth.secrets, "randbelow", lambda _: 1234)
+    assert client.post("/api/v1/auth/reset/request", json={"email": email}).status_code == 200
+    confirmed = client.post(
+        "/api/v1/auth/reset/confirm", json={"email": email, "code": "1234", "new_password": PASSWORD}
+    )
+    assert confirmed.json() == {"status": "ok"}
     _assert_argon2id(_stored_hash(email), PASSWORD)
     assert _login(client, email, PASSWORD).status_code == 200
 
