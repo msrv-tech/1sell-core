@@ -13,6 +13,52 @@ from src.core.services.hosting import HostingPlan, SKU_LIMITS
 from src.core.tasks.cleanup import cleanup_orphaned_media
 
 from test_seller_memberships import seller_shops
+from test_sale_terms_acceptance import configured_sale
+
+
+def test_owner_publishes_versioned_sale_settings_for_own_shop(seller_shops, monkeypatch):
+    (shop, other), accounts = seller_shops
+    with db.session_scope(tenant_id=shop) as session:
+        role = session.scalar(text("SELECT current_user"))
+        session.execute(text("""
+            INSERT INTO seller_memberships (tenant_id, user_id, role)
+            VALUES (:tenant, :owner, 'owner'), (:tenant, :staff, 'staff')
+        """), {"tenant": shop, "owner": accounts["owner_a"][1], "staff": accounts["active"][1]})
+    with db._engine.begin() as conn:
+        conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON store_sale_terms TO {role}")
+    monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", json.dumps({"shop-a.example.test": shop, "shop-b.example.test": other}))
+    current_url = f"/api/v1/seller/shops/{shop}/sale-terms"
+    another_url = f"/api/v1/seller/shops/{other}/sale-terms"
+    owner = accounts["owner_a"][2]
+    payload = {"expected_version": None, "settings": configured_sale()}
+    client = TestClient(create_app())
+    try:
+        assert client.get(current_url, headers=owner).json()["version"] is None
+        assert client.put(current_url, headers=accounts["active"][2], json=payload).status_code == 403
+        assert client.put(another_url, headers=owner, json=payload).status_code == 403
+        published = client.put(current_url, headers=owner, json=payload)
+        assert published.status_code == 200, published.text
+        first = published.json()
+        assert first["settings"] == payload["settings"]
+        assert client.put(current_url, headers=owner, json=payload).json() == first
+        public = client.get("/api/v1/meta/sale-terms", headers={"Host": "shop-a.example.test"})
+        assert public.headers["Cache-Control"] == "no-store"
+        assert public.json() == {"tenant_id": shop, "version": first["version"],
+                                 "document_url": first["document_url"], "sale_settings": first["settings"]}
+        assert "sale_settings" not in client.get("/api/v1/meta/sale-terms", headers={"Host": "shop-b.example.test"}).json()
+
+        changed = {**payload["settings"], "shipping": {"pickup": "Пункт выдачи, 3"}}
+        conflict = client.put(current_url, headers=owner, json={**payload, "settings": changed})
+        assert conflict.status_code == 409, conflict.text
+        new_edition = client.put(current_url, headers=owner, json={
+            "expected_version": first["version"], "settings": changed,
+        })
+        assert new_edition.status_code == 200, new_edition.text
+        assert new_edition.json()["version"] != first["version"]
+        assert new_edition.json()["settings"]["shipping"] == {"pickup": "Пункт выдачи, 3", "delivery": None}
+    finally:
+        with db.session_scope(tenant_id=shop) as session:
+            session.execute(text("DELETE FROM store_sale_terms WHERE tenant_id=:tenant"), {"tenant": shop})
 
 
 def test_seller_cover_replaces_photo_and_preserves_imported_gallery(seller_shops, monkeypatch, tmp_path):

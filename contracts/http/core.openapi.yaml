@@ -200,7 +200,7 @@ paths:
   /meta/sale-terms:
     get:
       operationId: getSaleTermsConfig
-      summary: Получить действующую оферту магазина
+      summary: Получить действующую оферту и способы получения заказа
       security: []
       responses:
         '200':
@@ -214,6 +214,7 @@ paths:
                   tenant_id: { type: string }
                   version: { type: string, nullable: true }
                   document_url: { type: string, format: uri, nullable: true }
+                  sale_settings: { $ref: '#/components/schemas/ShopSaleSettings' }
         '404':
           description: Неизвестный домен витрины в режиме SaaS.
   /meta/auth-config:
@@ -1757,6 +1758,39 @@ components:
           properties:
             type: { type: string, enum: [redirect] }
             redirect_url: { type: string, format: uri }
+    ShopSaleSettings:
+      type: object
+      required: [seller, documents, shipping]
+      properties:
+        seller:
+          type: object
+          required: [name, inn, registrationNumber, address, email]
+          properties:
+            name: { type: string }
+            inn: { type: string }
+            registrationNumber: { type: string }
+            address: { type: string }
+            email: { type: string, format: email }
+        documents:
+          type: object
+          required: [offer, payment, delivery, returns]
+          properties:
+            offer: { type: string, format: uri }
+            payment: { type: string, format: uri }
+            delivery: { type: string, format: uri }
+            returns: { type: string, format: uri }
+        shipping:
+          type: object
+          required: [delivery, pickup]
+          properties:
+            delivery:
+              type: object
+              nullable: true
+              required: [fee, description]
+              properties:
+                fee: { type: string, description: Фиксированная стоимость в рублях }
+                description: { type: string, nullable: true }
+            pickup: { type: string, nullable: true, description: Адрес самовывоза }
     OrderCreateRequest:
       type: object
       required: [items]
@@ -1767,6 +1801,10 @@ components:
         total: { type: number, minimum: 0, description: Для интеграции и on-prem }
         guest_email: { type: string, maxLength: 255 }
         guest_phone: { type: string, maxLength: 20 }
+        fulfillment_method:
+          type: string
+          enum: [delivery, pickup]
+          description: Обязателен на SaaS-витрине с опубликованными способами получения.
         shipping_address_id: { type: integer, minimum: 1 }
         shipping:
           type: object

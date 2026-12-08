@@ -1,15 +1,19 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from threading import Barrier
 
 import pytest
 from sqlalchemy import text
 
+from src.core.api.sale_terms import SaleTermsRepository, ShopSaleSettings
 from src.core.db import session_scope
+from src.core.payments.receipts import ReceiptConfig, load_receipt, reserve_receipt
 from src.core.services.agent_stock_cleanup import cleanup_agent_stock_once
 
 from test_agent_checkout import PREFIX, checkout
 from test_checkout_stock_reservations import assert_public_stock, buy, expire, state
+from test_sale_terms_acceptance import configured_sale
 
 
 ORDERS = "/api/v1/orders"
@@ -48,6 +52,82 @@ def storefront(checkout, monkeypatch):
 
 def order_body(offer):
     return {"items": [{"offer_id": offer, "qty": 1, "price": 0.01}], "total": 0.01}
+
+
+def test_configured_delivery_is_priced_and_snapshotted_by_core(storefront):
+    client, shop, offer, guest, _, _, _ = storefront
+    settings = configured_sale()
+    with session_scope(tenant_id=shop) as session:
+        terms = SaleTermsRepository(session, shop)
+        first = terms.publish(ShopSaleSettings.model_validate(settings), None)
+        session.execute(text("UPDATE stocks SET qty = 4 WHERE offer_id = :offer"), {"offer": offer})
+        session.execute(text("UPDATE prices SET currency = 'RUB' WHERE offer_id = :offer"), {"offer": offer})
+    body = {**order_body(offer), "guest_email": "buyer@example.com", "sale_terms_acceptance": {"version": first.version}}
+    assert client.post(ORDERS, headers=guest, json=body).status_code == 409
+    assert client.post(ORDERS, headers=guest, json={**body, "fulfillment_method": "delivery"}).status_code == 422
+    delivery = {**body, "fulfillment_method": "delivery", "shipping": {
+        "address": {"display": "Адрес покупателя"}, "fee": "0.00",
+    }}
+    headers = {**guest, "Idempotency-Key": "delivery"}
+    created = client.post(ORDERS, headers=headers, json=delivery)
+    assert created.status_code == 201, created.text
+    order_id = created.json()["id"]
+    assert created.json()["total"] == 269.99
+
+    fields = {"tenant": shop, "order": order_id}
+    with session_scope(tenant_id=shop) as session:
+        terms = SaleTermsRepository(session, shop)
+        next_settings = {**settings, "shipping": {"pickup": "Новый пункт выдачи"}}
+        current = terms.publish(ShopSaleSettings.model_validate(next_settings), first.version)
+        assert terms.find(order_id=order_id).settings == settings
+        assert session.scalar(text("SELECT shipping FROM order_deliveries WHERE tenant_id=:tenant AND order_id=:order"), fields) == {
+            "method": "delivery", "fee": "250.00", "address": {"display": "Адрес покупателя"}, "meta": {},
+        }
+        receipt_args = dict(tenant_id=shop, order_id=order_id, payment_id="fee-" + order_id)
+        with pytest.raises(ValueError, match="receipt_data_unavailable"):
+            reserve_receipt(session, ReceiptConfig(1, "commodity", "full_payment"),
+                            total=Decimal("269.99"), currency="RUB", **receipt_args)
+        reserve_receipt(session, ReceiptConfig(1, "commodity", "full_payment", delivery_vat_code=2),
+                        total=Decimal("269.99"), currency="RUB", **receipt_args)
+        item = load_receipt(session, **receipt_args)["items"][1]
+        assert (item["payment_subject"], item["vat_code"], item["amount"]["value"]) == ("service", 2, "250.00")
+    assert client.post(ORDERS, headers=headers, json=delivery).json() == created.json()
+    assert client.post(ORDERS, headers=guest, json=delivery).status_code == 409
+
+    pickup = {**body, "fulfillment_method": "pickup", "sale_terms_acceptance": {"version": current.version}}
+    taken = client.post(ORDERS, headers=guest, json=pickup)
+    assert taken.status_code == 201, taken.text
+    assert taken.json()["total"] == 19.99
+    with session_scope(tenant_id=shop) as session:
+        assert session.scalar(text("SELECT shipping FROM order_deliveries WHERE tenant_id=:tenant AND order_id=:order"), {
+            "tenant": shop, "order": taken.json()["id"],
+        })["address"]["display"] == "Новый пункт выдачи"
+
+
+def test_agent_respects_pickup_settings_and_published_version(storefront):
+    client, shop, offer, guest, _, _, buyer_token = storefront
+    buyer = {**guest, "Authorization": f"Bearer {buyer_token}"}
+    issued = client.post(f"{PREFIX}/grants", headers=buyer)
+    agent = {**guest, "Authorization": f"Bearer {issued.json()['agent_token']}"}
+    settings = configured_sale()
+    with session_scope(tenant_id=shop) as session:
+        terms = SaleTermsRepository(session, shop)
+        first = terms.publish(ShopSaleSettings.model_validate(settings), None)
+    body = {"items": [{"offer_id": offer, "qty": 1}]}
+    quote = client.post(f"{PREFIX}/quotes", headers=agent, json=body)
+    assert quote.status_code == 201, quote.text
+    url = f"{PREFIX}/quotes/{quote.json()['id']}"
+    confirmed = client.post(url + "/confirm", headers=buyer, json={"sale_terms_acceptance": {"version": first.version}})
+    assert confirmed.status_code == 200, confirmed.text
+    with session_scope(tenant_id=shop) as session:
+        terms = SaleTermsRepository(session, shop)
+        settings["shipping"]["pickup"] = None
+        terms.publish(ShopSaleSettings.model_validate(settings), first.version)
+    stale = buy(client, (url, agent))
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "sale_terms_acceptance_required"
+    disabled = client.post(f"{PREFIX}/quotes", headers=agent, json=body)
+    assert disabled.status_code == 409, disabled.text
 
 
 def test_guest_checkout_records_server_terms_and_replays_original_order(storefront):

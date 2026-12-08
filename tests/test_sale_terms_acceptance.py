@@ -14,6 +14,19 @@ from test_agent_checkout import PREFIX, checkout, grant, headers, quote
 DOCUMENT = "https://example.test/offer-v1"
 
 
+def configured_sale():
+    return {
+        "seller": {
+            "name": "Тестовый продавец", "inn": "7700000000", "registrationNumber": "1000000000000",
+            "address": "Улица, 1", "email": "seller@example.com",
+        },
+        "documents": {
+            kind: f"https://example.test/{kind}" for kind in ("offer", "payment", "delivery", "returns")
+        },
+        "shipping": {"delivery": {"fee": "250.00", "description": "По городу в рабочие дни"}, "pickup": "Пункт выдачи, 2"},
+    }
+
+
 @pytest.fixture
 def store_terms(checkout):
     _, shop, _, _ = checkout
@@ -96,7 +109,7 @@ def test_order_acceptance_and_delivery_are_atomic(store_terms, monkeypatch):
             assert recorded.document_url == DOCUMENT
             assert recorded.accepted_at.isoformat() == response.json()["created_at"]
             assert set(recorded) == {
-                "id", "tenant_id", "order_id", "quote_id", "version", "document_url", "accepted_at", "request_hash",
+                "id", "tenant_id", "order_id", "quote_id", "version", "document_url", "accepted_at", "request_hash", "settings",
             }
             assert session.scalar(text("""
                 SELECT shipping FROM order_deliveries WHERE tenant_id = :shop AND order_id = :id

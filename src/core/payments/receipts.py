@@ -14,12 +14,14 @@ class ReceiptConfig:
     vat_code: int
     payment_subject: str
     payment_mode: str
+    delivery_vat_code: int | None = None
 
     @classmethod
     def from_profile(cls, value):
+        required = {"mode", "vat_code", "payment_subject", "payment_mode"}
         if (
             not isinstance(value, dict)
-            or value.keys() != {"mode", "vat_code", "payment_subject", "payment_mode"}
+            or not required <= value.keys() <= required | {"delivery_vat_code"}
             or value["mode"] != "with_payment"
             or type(value["vat_code"]) is not int
             or not 1 <= value["vat_code"] <= 12
@@ -27,7 +29,10 @@ class ReceiptConfig:
             or value["payment_mode"] not in ("full_payment", "full_prepayment")
         ):
             raise ValueError("payment_provider_unavailable")
-        return cls(value["vat_code"], value["payment_subject"], value["payment_mode"])
+        delivery = value.get("delivery_vat_code")
+        if "delivery_vat_code" in value and (type(delivery) is not int or not 1 <= delivery <= 12):
+            raise ValueError("payment_provider_unavailable")
+        return cls(value["vat_code"], value["payment_subject"], value["payment_mode"], delivery)
 
 
 def reserve_receipt(session, config, *, tenant_id, order_id, payment_id, total, currency):
@@ -80,6 +85,19 @@ def reserve_receipt(session, config, *, tenant_id, order_id, payment_id, total, 
             "payment_subject": config.payment_subject,
             "payment_mode": config.payment_mode,
         })
+    delivery_fee = session.scalar(text("""
+        SELECT (shipping->>'fee')::numeric FROM order_deliveries
+        WHERE order_id = :order AND tenant_id = :tenant AND shipping->>'method' = 'delivery'
+    """), scope)
+    if delivery_fee:
+        if config.delivery_vat_code is None or len(items) == 80 or not delivery_fee.is_finite() or delivery_fee < 0:
+            raise ValueError("receipt_data_unavailable")
+        items.append({
+            "description": "Доставка", "quantity": 1,
+            "amount": {"value": format(delivery_fee, ".2f"), "currency": currency},
+            "vat_code": config.delivery_vat_code, "payment_subject": "service", "payment_mode": config.payment_mode,
+        })
+        position_sum += delivery_fee
     if position_sum != total:
         raise ValueError("receipt_data_unavailable")
 

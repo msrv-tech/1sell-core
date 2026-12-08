@@ -12,13 +12,13 @@ from sqlalchemy.orm import Session
 Role = Literal["owner", "staff"]
 Operation = Literal[
     "catalog.read", "catalog.write", "orders.read", "orders.write",
-    "data.export", "domains.manage", "integrations.manage", "billing.manage", "staff.manage",
+    "data.export", "domains.manage", "integrations.manage", "billing.manage", "staff.manage", "sale.manage",
 ]
 STAFF_OPERATIONS: tuple[Operation, ...] = ("catalog.read", "catalog.write", "orders.read", "orders.write")
 ROLE_OPERATIONS: dict[Role, tuple[Operation, ...]] = {
     "staff": STAFF_OPERATIONS,
     "owner": STAFF_OPERATIONS + (
-        "data.export", "domains.manage", "integrations.manage", "billing.manage", "staff.manage",
+        "data.export", "domains.manage", "integrations.manage", "billing.manage", "staff.manage", "sale.manage",
     ),
 }
 INVITATION_TTL = timedelta(hours=24)

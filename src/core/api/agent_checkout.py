@@ -21,7 +21,7 @@ from ..services.hosting import lock_hosting
 from ..repositories.access_tokens import AccessTokensRepository
 from ..repositories.agent_checkout import AgentCheckoutRepository
 from ..repositories.agent_stock import AgentStockRepository, STOCK_HOLD_TTL
-from .orders_create import persist_order
+from .orders_create import configured_shipping, persist_order
 from .sale_terms import SaleTermsAcceptance, SaleTermsRepository, set_acceptance_version
 
 
@@ -288,6 +288,8 @@ def create_quote(
     with session_scope() as session:
         repository = AgentCheckoutRepository(session, get_tenant_id())
         grant = require_grant(repository, credentials, lock=True)
+        current = SaleTermsRepository(session, repository.tenant_id).current()
+        pickup_shipping(current)
         terms = calculate(repository, body.items)
         check_grant_limit(grant, terms)
         now = utcnow()
@@ -343,7 +345,9 @@ def confirm_quote(
         sale_terms = SaleTermsRepository(session, quote.tenant_id)
         acceptance = payload.sale_terms_acceptance if payload else None
         recorded = sale_terms.find(quote_id=quote.id)
-        terms = recorded if recorded is not None else sale_terms.current()
+        current = sale_terms.current()
+        check_pickup_version(current, recorded)
+        terms = recorded if recorded is not None else current
         sale_terms.validate(acceptance, terms)
         now = utcnow()
         require_live_quote(quote, now)
@@ -402,6 +406,21 @@ def purchase_response(quote, payments, hold):
     )
 
 
+def pickup_shipping(terms):
+    if terms is None or terms.settings is None:
+        return None
+    shipping, _ = configured_shipping(terms, "pickup", None, None, None)
+    return shipping
+
+
+def check_pickup_version(current, recorded):
+    if current is not None and current.settings is not None:
+        if recorded is not None and current.version != recorded.version:
+            fail(409, "sale_terms_acceptance_required", "The shop's sale terms changed. Request a new quote.")
+        return pickup_shipping(current)
+    return None
+
+
 @router.post(
     PURCHASE_PATH, response_model=PurchaseResponse,
     responses={
@@ -435,8 +454,11 @@ def purchase_quote(
             if quote.confirmed_at is None:
                 fail(409, "quote_unconfirmed", "Buyer confirmation required")
             sale_terms = SaleTermsRepository(session, tenant_id)
-            if sale_terms.find(quote_id=quote.id) is None:
-                sale_terms.validate(None, sale_terms.current())
+            accepted = sale_terms.find(quote_id=quote.id)
+            current = sale_terms.current()
+            shipping = check_pickup_version(current, accepted)
+            if accepted is None:
+                sale_terms.validate(None, current)
             if integration_access_mode() == "saas":
                 lock_hosting(session, tenant_id)
             terms = check_current_terms(repository, quote, lock=True)
@@ -459,12 +481,14 @@ def purchase_quote(
             payment_id = f"pi_{uuid4().hex}"
             persist_order(
                 session, order_id=order_id, tenant_id=tenant_id, channel="agent",
-                user_id=str(quote.buyer_id), final_total=terms.total,
+                user_id=str(quote.buyer_id), final_total=terms.total, shipping=shipping,
                 items=[{
                     "offer_id": item.offer_id, "qty": item.qty,
                     "price": item.unit_price, "total": item.total,
                 } for item in terms.items],
             )
+            if shipping is not None:
+                sale_terms.record(accepted, accepted.accepted_at, order_id=order_id)
             try:
                 reserve_receipt(
                     session, config.receipt, tenant_id=tenant_id, order_id=order_id,

@@ -4,12 +4,11 @@ import hashlib
 import hmac
 import json
 import re
-import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Header, Request, Response  # type: ignore[import]
 from pydantic import BaseModel, Field  # type: ignore[import]
@@ -54,6 +53,7 @@ class OrderIn(BaseModel):
     guest_phone: str | None = Field(None, max_length=20)
     shipping_address_id: int | None = Field(default=None, ge=1)
     shipping: OrderShipping | None = None
+    fulfillment_method: Literal["delivery", "pickup"] | None = None
     sale_terms_acceptance: SaleTermsAcceptance | None = None
 
 
@@ -174,6 +174,26 @@ def _validate_offers_and_prices(session, items: List[OrderItemIn]) -> Dict[str, 
 
 def _line_total(price, qty):
     return (price * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def configured_shipping(terms, method, shipping, address_id, currency):
+    options = terms.settings["shipping"] if terms is not None and terms.settings is not None else None
+    if options is None:
+        if method is not None:
+            raise HTTPException(409, detail={"code": "fulfillment_method_unavailable"})
+        return shipping, Decimal(0)
+    if method is None or options.get(method) is None:
+        raise HTTPException(409, detail={"code": "fulfillment_method_unavailable"})
+    if method == "pickup":
+        if shipping is not None or address_id is not None:
+            raise HTTPException(422, detail={"code": "pickup_has_shipping_address"})
+        return {"method": "pickup", "fee": "0.00", "address": {"display": options["pickup"]}}, Decimal(0)
+    if shipping is None or not shipping["address"]["display"].strip():
+        raise HTTPException(422, detail={"code": "shipping_address_required"})
+    fee = Decimal(options["delivery"]["fee"])
+    if fee and currency != "RUB":
+        raise HTTPException(422, detail={"code": "delivery_currency_mismatch"})
+    return {**shipping, "method": "delivery", "fee": format(fee, ".2f")}, fee
 
 
 def _storefront_terms(session, tenant_id, items):
@@ -359,7 +379,7 @@ def create_order(
 
     request_hash = None
     if acceptance is not None and not storefront:
-        request_data = payload.model_dump(exclude={"sale_terms_acceptance"})
+        request_data = payload.model_dump(exclude={"sale_terms_acceptance", "fulfillment_method"})
         request_data.update(version=acceptance.version, user_id=x_user_id)
         request_hash = hashlib.sha256(json.dumps(request_data, sort_keys=True).encode()).hexdigest()
 
@@ -372,13 +392,15 @@ def create_order(
                 if supplied_guest_session is not None and not re.fullmatch(r"[A-Za-z0-9_-]{43}", supplied_guest_session):
                     raise HTTPException(422, detail={"code": "guest_order_session_invalid", "message": "Invalid guest order session"})
             request_data = payload.model_dump(exclude={
-                "sale_terms_acceptance", "status", "channel", "total", "items",
+                "sale_terms_acceptance", "status", "channel", "total", "items", "fulfillment_method",
             })
             request_data.update(
                 version=acceptance.version if acceptance is not None else None,
                 user_id=x_user_id,
                 items=[item.model_dump(exclude={"price"}) for item in payload.items],
             )
+            if payload.fulfillment_method is not None:
+                request_data["fulfillment_method"] = payload.fulfillment_method
             request_hash = hashlib.sha256(json.dumps(request_data, sort_keys=True).encode()).hexdigest()
         if idempotency_key:
             lock_key = json.dumps(["create_order", tenant_id, idempotency_key])
@@ -469,6 +491,9 @@ def create_order(
             raise HTTPException(status_code=409, detail="Order already exists")
 
         terms = sale_terms.current()
+        if (terms is not None and terms.settings is not None and not storefront
+                and getattr(request.state, "integration_authorized", False) and acceptance is None):
+            terms = None
         sale_terms.validate(acceptance, terms)
 
         if storefront:
@@ -506,6 +531,14 @@ def create_order(
                         field: address[field] for field in address_fields if address[field] is not None
                     }},
                 }
+
+        if storefront:
+            shipping, delivery_fee = configured_shipping(
+                terms, payload.fulfillment_method, shipping, payload.shipping_address_id, currency,
+            )
+            final_total += delivery_fee
+            if final_total > Decimal("9999999999.99"):
+                raise HTTPException(422, detail={"code": "invalid_order_total"})
 
         order_result = persist_order(
             s, order_id=order_id, tenant_id=tenant_id,

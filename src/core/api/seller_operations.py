@@ -27,6 +27,7 @@ from ..services import hosting
 from ..services.seller_memberships import lock_active_shop, require_membership, seller_error
 from .offers_batch import OfferModel
 from .prices_batch import PriceModel
+from .sale_terms import SaleTermsRepository, ShopSaleSettings, Version
 from .seller_memberships import SellerUser, TenantId
 from .stocks_batch import StockModel
 
@@ -213,6 +214,38 @@ def export_orders(tenant_id: TenantId, user_id: SellerUser, limit: Page = 100, o
 def domains(tenant_id: TenantId, user_id: SellerUser):
     with seller_session(tenant_id, user_id, "domains.manage"):
         return sorted(domain for domain, shop in verified_domains().items() if shop == tenant_id)
+
+
+class SalePublication(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: Version | None
+    settings: ShopSaleSettings
+
+
+class SellerSaleTerms(BaseModel):
+    version: str | None = None
+    document_url: str | None = None
+    settings: ShopSaleSettings | None = None
+
+
+@router.get("/{tenant_id}/sale-terms", response_model=SellerSaleTerms)
+def seller_sale_terms(tenant_id: TenantId, user_id: SellerUser):
+    with seller_session(tenant_id, user_id, "sale.manage") as session:
+        current = SaleTermsRepository(session, tenant_id).current(lock=False)
+        return dict(current) if current else SellerSaleTerms()
+
+
+@router.put("/{tenant_id}/sale-terms", response_model=SellerSaleTerms)
+def publish_sale_terms(tenant_id: TenantId, user_id: SellerUser, publication: SalePublication):
+    with session_scope(tenant_id=tenant_id) as session:
+        repository = SaleTermsRepository(session, tenant_id)
+        repository.lock_configuration(write=True)
+        lock_active_shop(session, tenant_id)
+        require_membership(session, tenant_id, user_id, "sale.manage")
+        if integration_access_mode() != "saas":
+            raise seller_error(409, "seller_sale_terms_require_saas")
+        return dict(repository.publish(publication.settings, publication.expected_version))
 
 
 @router.get("/{tenant_id}/hosting")

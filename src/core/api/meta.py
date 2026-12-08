@@ -9,7 +9,7 @@ from .. import address_config as address_config_module  # type: ignore
 from ..db import session_scope
 from ..mw.tenant import get_tenant_id
 from .oauth_demo import demo_oauth_enabled
-from .sale_terms import SaleTermsRepository
+from .sale_terms import SaleTermsRepository, ShopSaleSettings
 
 
 router = APIRouter(tags=["meta"])
@@ -32,17 +32,21 @@ class SaleTermsConfig(BaseModel):
     tenant_id: str
     version: str | None = None
     document_url: str | None = None
+    sale_settings: ShopSaleSettings | None = None
 
 
-@router.get("/meta/sale-terms", response_model=SaleTermsConfig)
+@router.get("/meta/sale-terms", response_model=SaleTermsConfig, response_model_exclude_unset=True)
 def get_sale_terms(response: Response) -> SaleTermsConfig:
     tenant_id = get_tenant_id()
     response.headers["Cache-Control"] = "no-store"
     with session_scope() as session:
         terms = SaleTermsRepository(session, tenant_id).current(lock=False)
-        if terms is None:
-            return SaleTermsConfig(tenant_id=tenant_id)
-        return SaleTermsConfig(tenant_id=tenant_id, version=terms.version, document_url=terms.document_url)
+    config = SaleTermsConfig(
+        tenant_id=tenant_id, version=terms.version if terms else None, document_url=terms.document_url if terms else None,
+    )
+    if terms and terms.settings is not None:
+        config.sale_settings = ShopSaleSettings.model_validate(terms.settings)
+    return config
 
 
 def get_auth_config() -> AuthConfig:

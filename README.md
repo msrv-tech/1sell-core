@@ -112,13 +112,14 @@ BFF передаёт пользовательский access token из API вх
 | `PATCH /orders/{order_id}/fulfillment` | Переходы от `paid` к `packed`, `shipped` и `delivered`. JSON с `status` |
 | `GET /orders/export` | Выгрузка владельцу без адреса доставки, ответ `{orders,next_offset}` |
 | `GET /domains` | Проверенные домены магазина |
+| `GET /sale-terms` и `PUT /sale-terms` | Владелец управляет редакцией условий продажи своего SaaS-магазина. Для публикации передаёт `expected_version` и `settings` с реквизитами, документами и способами получения заказа. |
 | `GET /hosting` | Активный тариф, его окончание, квоты и потребление |
 | `POST /payment-profile/check` | Проверить настроенный тестовый профиль. Передаёт только имя провайдера |
 
 | Роль | Операции |
 | --- | --- |
 | `staff` и `owner` | `catalog.read`, `catalog.write`, `orders.read`, `orders.write` |
-| Только `owner` | `staff.manage`, `data.export`, `domains.manage`, `integrations.manage`, `billing.manage` |
+| Только `owner` | `staff.manage`, `data.export`, `domains.manage`, `integrations.manage`, `billing.manage`, `sale.manage` |
 
 Первое приглашение владельца выдаёт оператор через форму в `/admin/tenants`.
 Форма отправляет `POST /admin/seller/invitations` с полями `tenant_id`,
@@ -205,3 +206,5 @@ email гостевого заказа. Цены и количество беру
 совпадать с суммой платежа. Повтор платежа использует сохранённый снимок
 и тот же ключ идемпотентности.
 [Документация ЮKassa](https://yookassa.ru/developers/payment-acceptance/receipts/54fz/yoomoney/payments)
+
+Для платной доставки в профиль чека добавляется отдельный `delivery_vat_code`. Core включает стоимость доставки из заказа отдельной строкой `service`. Без кода НДС доставки Core не создаёт платёж, для которого нужен такой чек. [Параметры чека ЮKassa](https://yookassa.ru/developers/payment-acceptance/receipts/54fz/yoomoney/parameters-values)
