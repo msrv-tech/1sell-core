@@ -46,7 +46,7 @@ curl --fail http://localhost:8000/healthz
 
 ## Вывод магазина из эксплуатации
 
-Отключите tenant штатным способом, установив `enabled = false` через `TenantsRepository.set_enabled`. PostgreSQL отклоняет физическое удаление tenant, пока на него ссылаются счета за хостинг.
+Отключите tenant штатным способом, установив `enabled = false` через `TenantsRepository.set_enabled`. PostgreSQL отклоняет физическое удаление tenant, пока на него ссылаются счета за SaaS.
 
 После отключения оператор может прочитать счет и идентификатор подтвержденного поступления через `GET /internal/v1/billing/tenants/{tenant_id}/invoices/{invoice_id}` с токеном `BILLING_ADMIN_TOKEN`.
 
