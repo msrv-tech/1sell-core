@@ -248,12 +248,40 @@ def publish_sale_terms(tenant_id: TenantId, user_id: SellerUser, publication: Sa
         return dict(repository.publish(publication.settings, publication.expected_version))
 
 
-@router.get("/{tenant_id}/hosting")
+class SellerHostingInvoice(BaseModel):
+    external_number: str
+    plan: hosting.HostingPlan
+    amount_kopecks: str
+    period_start: datetime
+    period_end: datetime
+    period_status: hosting.HostingPeriodStatus
+
+
+class SellerHostingSummary(BaseModel):
+    plan: hosting.HostingPlan
+    orders_count: int
+    agent_orders_count: int
+    orders_limit: int | None
+    sku_count: int
+    sku_limit: int | None
+    period_end: datetime | None
+    invoices: list[SellerHostingInvoice]
+
+
+@router.get("/{tenant_id}/hosting", response_model=SellerHostingSummary)
 def hosting_summary(tenant_id: TenantId, user_id: SellerUser):
     now = datetime.now(timezone.utc)
     with seller_session(tenant_id, user_id, "billing.manage") as session:
         plan, active_period = hosting.hosting_plan(session, tenant_id, now)
         orders_count, agent_orders_count = hosting.order_usage(session, tenant_id, *hosting.utc_month(now))
+        invoices = session.execute(text("""
+            SELECT external_number, plan, CAST(amount_kopecks AS text) AS amount_kopecks,
+                   period_start, period_end, paid_at
+            FROM hosting_invoices
+            WHERE tenant_id = :tenant
+            ORDER BY period_start DESC, period_end DESC, external_number
+            LIMIT 20
+        """), {"tenant": tenant_id}).mappings()
         return {
             "plan": plan,
             "orders_count": orders_count,
@@ -262,6 +290,7 @@ def hosting_summary(tenant_id: TenantId, user_id: SellerUser):
             "sku_count": hosting.sku_usage(session, tenant_id),
             "sku_limit": hosting.SKU_LIMITS[plan],
             "period_end": active_period["period_end"] if active_period else None,
+            "invoices": [{**row, "period_status": hosting.hosting_period_status(row, now)} for row in invoices],
         }
 
 

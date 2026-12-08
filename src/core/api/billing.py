@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from ..db import session_scope
 from ..mw.auth import BILLING_PREFIX
 from ..services.hosting import (
-    HostingPlan, ORDER_LIMITS, SKU_LIMITS, hosting_plan, lock_hosting, order_usage, sku_usage, utc_month,
+    HostingPeriodStatus, HostingPlan, ORDER_LIMITS, SKU_LIMITS, hosting_period_status, hosting_plan,
+    lock_hosting, order_usage, sku_usage, utc_month,
 )
 
 router = APIRouter(
@@ -280,7 +281,7 @@ def confirm_hosting_receipt(
 
 class HostingPeriodRecord(HostingInvoice):
     received_kopecks: int | None
-    period_status: Literal["unpaid", "scheduled", "active", "expired"]
+    period_status: HostingPeriodStatus
     usage: OrderUsage
 
 
@@ -325,17 +326,9 @@ def get_hosting_lifecycle(tenant_id: TenantId, credentials: BillingCredentials) 
         """), params).mappings()
         periods = []
         for row in invoices:
-            if row["paid_at"] is None:
-                status = "unpaid"
-            elif now < row["period_start"]:
-                status = "scheduled"
-            elif now >= row["period_end"]:
-                status = "expired"
-            else:
-                status = "active"
             periods.append(HostingPeriodRecord(
                 **invoice_response(row).model_dump(),
-                received_kopecks=row["received_kopecks"], period_status=status,
+                received_kopecks=row["received_kopecks"], period_status=hosting_period_status(row, now),
                 usage=OrderUsage(
                     orders_created=row["orders_created"], agent_orders_created=row["agent_orders_created"],
                 ),

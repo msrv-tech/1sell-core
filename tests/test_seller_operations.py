@@ -1,5 +1,7 @@
 import json
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -182,7 +184,9 @@ def test_seller_operations_are_shop_and_role_scoped(seller_shops, monkeypatch):
         assert [order["id"] for order in export["orders"]] == [shop_a]
         assert "shipping" not in export["orders"][0]
         assert client.get(f"{a}/domains", headers=owner).json() == ["shop-a.example.test"]
-        assert client.get(f"{a}/hosting", headers=owner).json()["plan"] == "free"
+        summary = client.get(f"{a}/hosting", headers=owner)
+        assert summary.json()["plan"] == "free"
+        assert summary.json()["invoices"] == []
         profile = f"{a}/payment-profile/check"
         assert client.post(profile, headers=staff).status_code == 403
         assert client.post(profile, headers=owner).json() == {"provider": "yookassa-test"}
@@ -194,6 +198,62 @@ def test_seller_operations_are_shop_and_role_scoped(seller_shops, monkeypatch):
             with db.session_scope(tenant_id=shop) as session:
                 session.execute(text("DELETE FROM orders WHERE tenant_id = :tenant"), {"tenant": shop})
                 session.execute(text("DELETE FROM products WHERE tenant_id = :tenant"), {"tenant": shop})
+
+
+def test_seller_reads_only_own_hosting_invoices_without_bank_details(seller_shops):
+    (shop, other), accounts = seller_shops
+    owner, staff, other_owner = (accounts[name] for name in ("owner_a", "active", "owner_b"))
+    with db.session_scope(tenant_id=shop) as session:
+        role = session.scalar(text("SELECT current_user"))
+    now = datetime.now(timezone.utc)
+    shop_invoices = (
+        (shop, "next", now + timedelta(days=8), now + timedelta(days=16), False),
+        (shop, "current", now - timedelta(days=1), now + timedelta(days=8), True),
+        (other, "foreign", now - timedelta(days=1), now + timedelta(days=8), True),
+    )
+    with db._engine.begin() as conn:
+        conn.exec_driver_sql(f"GRANT SELECT ON hosting_invoices, tenant_hosting_plans, offers, products, orders TO {role}")
+        conn.execute(text("""
+            INSERT INTO seller_memberships (tenant_id, user_id, role)
+            VALUES (:tenant, :user, :role)
+        """), [{"tenant": tenant, "user": user, "role": membership} for tenant, user, membership in (
+            (shop, owner[1], "owner"), (shop, staff[1], "staff"), (other, other_owner[1], "owner"),
+        )])
+        conn.execute(text("""
+            INSERT INTO hosting_invoices (
+                id, tenant_id, external_number, plan, amount_kopecks, period_start, period_end,
+                bank_operation_id, paid_at, received_kopecks
+            )
+            VALUES (:id, :tenant, :number, 'pro', :amount, :start, :end, :operation, :paid_at, :received)
+        """), [{
+            "id": uuid4(), "tenant": tenant, "number": number, "amount": 999999999999999999,
+            "start": start, "end": end, "operation": uuid4().hex if paid else None,
+            "paid_at": now if paid else None, "received": 999999999999999999 if paid else None,
+        } for tenant, number, start, end, paid in shop_invoices])
+
+    scope = f"/api/v1/seller/shops/{shop}/hosting"
+    try:
+        client = TestClient(create_app())
+        assert client.get(scope, headers=staff[2]).status_code == 403
+        assert client.get(scope, headers=other_owner[2]).status_code == 403
+        result = client.get(scope, headers=owner[2])
+        assert result.status_code == 200, result.text
+        assert result.headers["Cache-Control"] == "no-store"
+        report = result.json()
+        assert report["plan"] == "pro"
+        assert report["orders_limit"] == 5000
+        assert [(row["external_number"], row["period_status"]) for row in report["invoices"]] == [
+            ("next", "unpaid"), ("current", "active"),
+        ]
+        assert report["invoices"][1]["amount_kopecks"] == "999999999999999999"
+        assert set(report["invoices"][1]) == {
+            "external_number", "plan", "amount_kopecks", "period_start", "period_end", "period_status",
+        }
+    finally:
+        with db._engine.begin() as conn:
+            conn.execute(text("DELETE FROM hosting_invoices WHERE tenant_id IN (:shop, :other)"), {
+                "shop": shop, "other": other,
+            })
 
 
 def test_seller_publishes_priced_stocked_variant_atomically(seller_shops, monkeypatch):

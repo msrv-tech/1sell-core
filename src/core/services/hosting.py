@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from typing import Literal
 
 from sqlalchemy import text
 
@@ -16,6 +17,7 @@ class HostingPlan(str, Enum):
 
 ORDER_LIMITS = {HostingPlan.FREE: 300, HostingPlan.PRO: 5000, HostingPlan.ENTERPRISE: None}
 SKU_LIMITS = {HostingPlan.FREE: 3000, HostingPlan.PRO: 100_000, HostingPlan.ENTERPRISE: None}
+HostingPeriodStatus = Literal["unpaid", "scheduled", "active", "expired"]
 
 
 
@@ -53,6 +55,16 @@ def hosting_plan(session, tenant_id, at):
         text("SELECT plan FROM tenant_hosting_plans WHERE tenant_id = :tenant"), {"tenant": tenant_id},
     )
     return HostingPlan(assigned or "free"), None
+
+
+def hosting_period_status(invoice, at: datetime) -> HostingPeriodStatus:
+    if invoice["paid_at"] is None:
+        return "unpaid"
+    if at < invoice["period_start"]:
+        return "scheduled"
+    if at >= invoice["period_end"]:
+        return "expired"
+    return "active"
 
 
 def order_usage(session, tenant_id, start, end):
