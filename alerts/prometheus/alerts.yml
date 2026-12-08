@@ -3,9 +3,13 @@ groups:
     rules:
       - alert: APIHighErrorRate
         expr: |
-          sum(rate(http_request_errors_total[5m]))
+          sum by (job, instance) (
+            rate(http_requests_total{path!~"/(healthz|readyz|metrics)",status=~"5.."}[5m])
+          )
             /
-          sum(rate(http_requests_total[5m])) > 0.05
+          sum by (job, instance) (
+            rate(http_requests_total{path!~"/(healthz|readyz|metrics)"}[5m])
+          ) > 0.05
         for: 10m
         labels:
           severity: warning
@@ -17,7 +21,9 @@ groups:
         expr: |
           histogram_quantile(
             0.95,
-            sum by (le) (rate(http_request_latency_seconds_bucket[5m]))
+            sum by (job, instance, le) (
+              rate(http_request_latency_seconds_bucket{path!~"/(healthz|readyz|metrics)"}[5m])
+            )
           ) > 0.500
         for: 10m
         labels:
@@ -25,4 +31,29 @@ groups:
         annotations:
           summary: "Высокая латентность p95"
           description: "p95 latency > 500ms в течение 10 минут"
+
+      - alert: CoreReadinessFailing
+        expr: |
+          sum by (job, instance) (
+            rate(http_requests_total{path="/readyz",status="503"}[2m])
+          )
+            /
+          sum by (job, instance) (
+            rate(http_requests_total{path="/readyz"}[2m])
+          ) > 0.9
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Core не готов принимать запросы"
+          description: "Более 90% проверок /readyz возвращают 503"
+
+      - alert: CoreMetricsUnavailable
+        expr: up{job="1sell-core"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus не получает метрики Core"
+          description: "Внутренняя цель 1sell-core недоступна больше минуты"
 

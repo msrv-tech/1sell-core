@@ -1,0 +1,63 @@
+rule_files: [alerts.yml]
+evaluation_interval: 30s
+
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'http_requests_total{job="1sell-core",instance="busy",path="/api/v1/catalog/products",status="200"}'
+        values: '0+90x30'
+      - series: 'http_requests_total{job="1sell-core",instance="busy",path="/api/v1/catalog/products",status="502"}'
+        values: '0+10x30'
+      - series: 'http_requests_total{job="1sell-core",instance="busy",path="/healthz",status="200"}'
+        values: '0+1000x30'
+      - series: 'http_requests_total{job="1sell-core",instance="quiet",path="/api/v1/catalog/products",status="200"}'
+        values: '0+10000x30'
+      - series: 'http_requests_total{job="1sell-core",instance="quiet",path="/readyz",status="503"}'
+        values: '0+10x30'
+      - series: 'up{job="1sell-core",instance="down"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: APIHighErrorRate
+        exp_alerts:
+          - exp_labels: {job: 1sell-core, instance: busy, severity: warning}
+            exp_annotations:
+              summary: "Высокая доля 5xx"
+              description: "Error rate > 5% в течение 10 минут"
+      - eval_time: 12m
+        alertname: CoreReadinessFailing
+        exp_alerts:
+          - exp_labels: {job: 1sell-core, instance: quiet, severity: critical}
+            exp_annotations:
+              summary: "Core не готов принимать запросы"
+              description: "Более 90% проверок /readyz возвращают 503"
+      - eval_time: 12m
+        alertname: CoreMetricsUnavailable
+        exp_alerts:
+          - exp_labels: {job: 1sell-core, instance: down, severity: critical}
+            exp_annotations:
+              summary: "Prometheus не получает метрики Core"
+              description: "Внутренняя цель 1sell-core недоступна больше минуты"
+
+  - interval: 30s
+    input_series:
+      - series: 'http_request_latency_seconds_bucket{job="1sell-core",instance="slow",path="/api/v1/catalog/products",le="0.5"}'
+        values: '0+60x30'
+      - series: 'http_request_latency_seconds_bucket{job="1sell-core",instance="slow",path="/api/v1/catalog/products",le="1.0"}'
+        values: '0+100x30'
+      - series: 'http_request_latency_seconds_bucket{job="1sell-core",instance="slow",path="/api/v1/catalog/products",le="+Inf"}'
+        values: '0+100x30'
+      - series: 'http_request_latency_seconds_bucket{job="1sell-core",instance="slow",path="/metrics",le="0.5"}'
+        values: '0+1000x30'
+      - series: 'http_request_latency_seconds_bucket{job="1sell-core",instance="slow",path="/metrics",le="1.0"}'
+        values: '0+1000x30'
+      - series: 'http_request_latency_seconds_bucket{job="1sell-core",instance="slow",path="/metrics",le="+Inf"}'
+        values: '0+1000x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: APIP95LatencyHigh
+        exp_alerts:
+          - exp_labels: {job: 1sell-core, instance: slow, severity: warning}
+            exp_annotations:
+              summary: "Высокая латентность p95"
+              description: "p95 latency > 500ms в течение 10 минут"
