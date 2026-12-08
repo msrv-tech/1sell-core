@@ -45,7 +45,7 @@ def export_orders(
             stmt = stmt.where(t.c.updated_at > since_dt)
         if hasattr(t.c, "updated_at"):
             stmt = stmt.order_by(t.c.updated_at.asc())
-        rows = s.execute(stmt.offset(max(0, start)).limit(limit + 1)).mappings().all()
+        rows = s.execute(stmt.order_by(t.c.updated_at, t.c.id).offset(max(0, start)).limit(limit + 1)).mappings().all()
 
     response.headers["Cache-Control"] = "private, no-store"
     has_next = len(rows) > limit

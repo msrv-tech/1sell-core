@@ -6,9 +6,12 @@ import os
 from hashlib import sha256
 from typing import Dict
 from fastapi import APIRouter, Header, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy import MetaData, Table
 
 from ..db import session_scope
 from ..mw.tenant import get_tenant_id, integration_access_mode
+from ..repositories.batch import BatchRepository
 
 
 _SHOW_INTERNAL = os.getenv("DOCS_INTERNAL", "0") == "1"
@@ -42,10 +45,31 @@ def _resolve_secret(channel: str) -> str | None:
     return channel_secret or (common_secret if common_secret.strip() else None)
 
 
+def _record_event(tenant_id: str, channel: str, data, key: str | None, body_hash: str) -> dict:
+    response = {"ok": True}
+    with session_scope(tenant_id=tenant_id) as session:
+        if key is not None:
+            scope = sha256(channel.encode()).hexdigest()[:32]
+            replays = BatchRepository(session, tenant_id, f"webhook:{scope}")
+            replays.lock()
+            previous = replays.get_replay(key)
+            if previous is not None:
+                if previous.body_hash != body_hash:
+                    raise HTTPException(409, detail={"code": "webhook_idempotency_conflict"})
+                return response
+
+        events = Table("incoming_events", MetaData(), autoload_with=session.connection())
+        session.execute(events.insert().values(event_type=channel, payload=data, tenant_id=tenant_id))
+        if key is not None:
+            replays.save_replay(key, body_hash, b'{"ok":true}')
+    return response
+
+
 async def _handle_channel(request: Request, channel: str, x_signature: str) -> dict:
+    tenant_id = get_tenant_id()
     if integration_access_mode() == "saas":
         tenant_secrets = json.loads(os.getenv("SAAS_WEBHOOK_SECRETS", "{}"))
-        secret = tenant_secrets.get(get_tenant_id(), {}).get(channel)
+        secret = tenant_secrets.get(tenant_id, {}).get(channel)
     else:
         secret = _resolve_secret(channel)
     if secret is None:
@@ -59,14 +83,10 @@ async def _handle_channel(request: Request, channel: str, x_signature: str) -> d
     except Exception:
         raise HTTPException(status_code=400, detail="invalid_json")
 
-    with session_scope(tenant_id=get_tenant_id()) as s:
-        from sqlalchemy import Table, MetaData
-
-        md = MetaData()
-        t = Table("incoming_events", md, autoload_with=s.bind)
-        s.execute(t.insert().values(event_type=channel, payload=data, tenant_id=get_tenant_id()))
-        s.commit()
-    return {"ok": True}
+    key = request.headers.get("Idempotency-Key")
+    if key is not None and (not key.strip() or len(key) > 128):
+        raise HTTPException(422, detail={"code": "invalid_idempotency_key"})
+    return await run_in_threadpool(_record_event, tenant_id, channel, data, key, sha256(body).hexdigest())
 
 
 @router.post(

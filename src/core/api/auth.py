@@ -307,18 +307,12 @@ def signup(
         code = f"{secrets.randbelow(10000):04d}"
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)  # TTL 10 минут
 
-        if existing:
-            # Пользователь уже существует - обновляем пароль если передан и отправляем новый OTP код
-            if req.password:
-                password_hash = _hash_password(req.password)
-                users.update_password(int(existing["id"]), password_hash)
-            email_otps.create(str(req.email), code, expires_at)
-        else:
+        if not existing:
             # Создаем нового пользователя (OTP-only режим)
             password_hash = _hash_password(req.password) if req.password else None
             users.create(str(req.email), password_hash)
-            email_otps.create(str(req.email), code, expires_at)
             _signup_total.inc()
+        email_otps.create(str(req.email), code, expires_at)
 
         # Отправляем письмо с OTP кодом
         hdr = (accept_language or request.headers.get("accept-language") or "").lower()
