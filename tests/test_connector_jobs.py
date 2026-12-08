@@ -71,6 +71,8 @@ def test_job_claim_and_result_are_atomic_and_scoped(job_setup):
     assert client.get(JOBS).status_code == 401
     assert client.get(JOBS, headers=header(keys["writer"])).status_code == 403
     assert client.get("/api/v1/orders/export", headers=header(keys["mock"])).status_code == 403
+    assert client.post(JOBS, auth=operator, json={**body, "request_key": "bad\x00key"}).status_code == 422
+    assert client.post(JOBS, auth=operator, json={**body, "payload": {"nested": ["bad\x00value"]}}).status_code == 422
 
     response = client.post(JOBS, auth=operator, json=body)
     assert response.status_code == 201, response.text

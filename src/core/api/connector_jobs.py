@@ -35,9 +35,21 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
+def contains_null_character(value):
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, list):
+        return any(contains_null_character(item) for item in value)
+    if isinstance(value, dict):
+        return any("\x00" in key or contains_null_character(item) for key, item in value.items())
+    return False
+
+
 def bound_data(value):
     if len(canonical(value)) > 32_768:
         raise ValueError("Job JSON exceeds 32 KiB")
+    if contains_null_character(value):
+        raise ValueError("Job JSON cannot contain null characters")
     return value
 
 
@@ -51,7 +63,7 @@ class WorkerInput(BaseModel):
 class JobSubmission(WorkerInput):
     tenant_id: TenantId
     channel: Channel
-    request_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    request_key: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]
     type: JobType
     payload: JobData
     max_attempts: int = Field(default=5, ge=1, le=10, strict=True)
