@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import secrets
 from typing import Optional
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Header, Request
 from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy import MetaData, Table, insert, select, update
 
 from ..db import session_scope
-from ..repositories.email_outbox import EmailOutboxRepository
+from ..repositories.email_outbox import EMAIL_LINK_TTLS, EmailOutboxRepository
 from ..services.email_templates import render_guest_order_link
 
 
@@ -158,7 +158,7 @@ def create_guest_order_access_link(
             )
 
         # Создаём токен доступа (действует 30 дней)
-        expires_at = datetime.now(timezone.utc) + timedelta(days=30)
+        expires_at = datetime.now(timezone.utc) + EMAIL_LINK_TTLS["guest_order_link"]
         access_token = guest_access.create_access_token(
             order_id, str(req.email), expires_at
         )

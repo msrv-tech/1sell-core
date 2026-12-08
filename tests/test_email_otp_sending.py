@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import time
 import threading
+from datetime import datetime, timedelta, timezone
+import smtplib
+import ssl
 from unittest.mock import patch
+import pytest
 from sqlalchemy import MetaData, Table, select
 from fastapi.testclient import TestClient
 
@@ -171,6 +175,35 @@ class TestSyncEmailSending:
 class TestEmailOutboxRepository:
     """Тесты для методов EmailOutboxRepository"""
 
+    def test_expired_links_do_not_fill_outbox_batch_or_enter_immediate_delivery(self):
+        from src.core.api.auth import _send_otp_email_sync
+        from src.core.repositories.email_outbox import EMAIL_LINK_TTLS, EmailOutboxRepository
+
+        expired = []
+        with session_scope() as s:
+            table = Table("email_outbox", MetaData(), autoload_with=s.connection())
+            outbox = EmailOutboxRepository(s)
+            for template, ttl in EMAIL_LINK_TTLS.items():
+                email_id = outbox.enqueue("expired@example.com", "Expired", "Old link", "ru", template, priority=1)
+                s.execute(table.update().where(table.c.id == email_id).values(
+                    created_at=datetime.now(timezone.utc) - ttl - timedelta(seconds=1),
+                ))
+                expired.append(email_id)
+            valid = outbox.enqueue("active@example.com", "Active", "New code", "ru", "signup_verification", priority=1)
+
+        with patch.object(EmailSender, "send_email_sync", return_value=True) as deliver:
+            with session_scope() as s:
+                outbox = EmailOutboxRepository(s)
+                assert [row["id"] for row in outbox.get_pending(limit=1, priority=1)] == [valid]
+                for email_id in expired:
+                    _send_otp_email_sync(email_id)
+                assert outbox.get_pending(limit=1, lock=True, email_id=valid)
+                _send_otp_email_sync(valid)
+                deliver.assert_not_called()
+            _send_otp_email_sync(valid)
+            _send_otp_email_sync(valid)
+            deliver.assert_called_once_with("active@example.com", "Active", "New code")
+
     def test_get_pending_sorts_by_priority(self):
         """Тест сортировки неотправленных писем по приоритету"""
         from src.core.repositories.email_outbox import EmailOutboxRepository
@@ -282,6 +315,26 @@ class TestEmailOutboxRepository:
 
 class TestEmailSender:
     """Тесты для EmailSender"""
+
+    def test_starttls_verifies_server_and_quit_failure_does_not_repeat_delivery(self, monkeypatch):
+        for key, value in {"ENV": "production", "SMTP_HOST": "smtp.example.test", "SMTP_PORT": "587",
+                           "SMTP_USERNAME": "sender@example.test", "SMTP_PASSWORD": "fixture", "SMTP_TLS": "true",
+                           "SMTP_SSL": "false"}.items():
+            monkeypatch.setenv(key, value)
+
+        with patch("src.core.services.email_sender.smtplib.SMTP") as smtp:
+            smtp.return_value.quit.side_effect = smtplib.SMTPServerDisconnected()
+            assert EmailSender().send_email_sync("buyer@example.test", "Code", "Fixture body", timeout=3)
+            smtp.assert_called_once_with("smtp.example.test", 587, timeout=3)
+            context = smtp.return_value.starttls.call_args.kwargs["context"]
+            assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+            assert [call[0] for call in smtp.return_value.method_calls] == ["starttls", "login", "send_message",
+                                                                           "quit", "close"]
+
+            monkeypatch.setenv("SMTP_TLS", "false")
+            with pytest.raises(ValueError, match="SMTP encryption is required"):
+                EmailSender().send_email_sync("buyer@example.test", "Code", "Fixture body")
+            assert smtp.call_count == 1
 
     def test_send_email_sync_with_timeout(self):
         """Тест синхронной отправки с таймаутом"""

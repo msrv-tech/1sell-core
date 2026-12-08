@@ -25,7 +25,7 @@ from ..repositories.refresh_tokens import RefreshTokensRepository
 from ..repositories.access_tokens import AccessTokensRepository
 from .health import Counter, _registry  # reuse prometheus registry
 from ..mw.tenant import get_tenant_id, integration_access_mode
-from ..repositories.email_outbox import EmailOutboxRepository
+from ..repositories.email_outbox import EMAIL_LINK_TTLS, EmailOutboxRepository
 from ..services.email_templates import render_signup_verification, render_password_reset
 from ..services.email_sender import EmailSender
 from ..repositories.password_resets import PasswordResetsRepository
@@ -91,28 +91,21 @@ def _issue_tokens(s: Session, user_id: int, request: Request) -> TokenResponse:
     )
 
 
-def _send_otp_email_sync(
-    email_id: int, to_email: str, subject: str, body: str, timeout: int = 3, tenant_id: str | None = None,
-) -> None:
+def _send_otp_email_sync(email_id: int, tenant_id: str | None = None) -> None:
     """
     Фоновая функция для синхронной отправки OTP письма.
     Запускается в отдельном потоке, чтобы не блокировать основной поток ответа.
     """
     try:
         email_sender = EmailSender()
-        success = email_sender.send_email_sync(
-            to_email=to_email,
-            subject=subject,
-            body=body,
-            timeout=timeout,
-        )
-        
-        if success:
-            # Помечаем как отправленное
-            with session_scope(tenant_id=tenant_id) as s:
-                email_outbox = EmailOutboxRepository(s)
+        with session_scope(tenant_id=tenant_id) as s:
+            email_outbox = EmailOutboxRepository(s)
+            pending = email_outbox.get_pending(limit=1, lock=True, email_id=email_id)
+            if not pending:
+                return
+            message = pending[0]
+            if email_sender.send_email_sync(message["to_email"], message["subject"], message["body"]):
                 email_outbox.mark_as_sent(email_id)
-                s.commit()
     except Exception:
         # Фоллбек: письмо остается в очереди для асинхронной отправки
         pass
@@ -305,7 +298,7 @@ def signup(
 
         # Генерируем 4-значный OTP код
         code = f"{secrets.randbelow(10000):04d}"
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)  # TTL 10 минут
+        expires_at = datetime.now(timezone.utc) + EMAIL_LINK_TTLS["signup_verification"]
 
         if not existing:
             # Создаем нового пользователя (OTP-only режим)
@@ -341,7 +334,7 @@ def signup(
         thread = threading.Thread(
             target=_send_otp_email_sync,
             args=(
-                email_id, str(req.email), tpl["subject"], tpl["body"], 3,
+                email_id,
                 get_tenant_id() if integration_access_mode() == "saas" else None,
             ),
             daemon=True,
@@ -555,7 +548,7 @@ def password_reset_start(
             return {"status": "ok"}
         code = f"{secrets.randbelow(10000):04d}"
         PasswordResetsRepository(s).create(
-            int(u["id"]), code, datetime.now(timezone.utc) + timedelta(minutes=30)
+            int(u["id"]), code, datetime.now(timezone.utc) + EMAIL_LINK_TTLS["password_reset"]
         )
         hdr = (accept_language or request.headers.get("accept-language") or "").lower()
         if "ru" in hdr:
@@ -582,7 +575,7 @@ def password_reset_start(
         thread = threading.Thread(
             target=_send_otp_email_sync,
             args=(
-                email_id, str(req.email), tpl["subject"], tpl["body"], 3,
+                email_id,
                 get_tenant_id() if integration_access_mode() == "saas" else None,
             ),
             daemon=True,

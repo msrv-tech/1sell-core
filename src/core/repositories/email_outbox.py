@@ -1,8 +1,20 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from sqlalchemy import MetaData, Table, func, select, update
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import MetaData, Table, func, or_, select, update
 from sqlalchemy.orm import Session
+
+
+EMAIL_LINK_TTLS = {
+    "signup_verification": timedelta(minutes=10),
+    "password_reset": timedelta(minutes=30),
+    "guest_order_link": timedelta(days=30),
+}
+
+
+def email_expired(message: dict) -> bool:
+    ttl = EMAIL_LINK_TTLS.get(message["template"])
+    return ttl is not None and message["created_at"] + ttl <= datetime.now(timezone.utc)
 
 
 class EmailOutboxRepository:
@@ -39,13 +51,16 @@ class EmailOutboxRepository:
         )
         return int(res.inserted_primary_key[0])
 
-    def get_pending(self, limit: int = 100, priority: int | None = None, *, lock: bool = False) -> list[dict]:
+    def get_pending(
+        self, limit: int = 100, priority: int | None = None, *, lock: bool = False, email_id: int | None = None,
+    ) -> list[dict]:
         """
         Получает список неотправленных писем из очереди
         
         Args:
             limit: Максимальное количество писем для обработки за раз
             priority: Если указан, возвращает только письма с этим приоритетом
+            email_id: Если указан, возвращает только письмо с этим идентификатором
             
         Returns:
             Список словарей с данными писем, отсортированный по приоритету (1 сначала) и дате создания
@@ -56,11 +71,16 @@ class EmailOutboxRepository:
             .order_by(self._table.c.priority.asc(), self._table.c.created_at.asc())
             .limit(limit)
         )
-        
+        now = datetime.now(timezone.utc)
+        for template, ttl in EMAIL_LINK_TTLS.items():
+            query = query.where(or_(self._table.c.template != template, self._table.c.created_at > now - ttl))
+
         if lock:
             query = query.with_for_update(skip_locked=True)
         if priority is not None:
             query = query.where(self._table.c.priority == priority)
+        if email_id is not None:
+            query = query.where(self._table.c.id == email_id)
         
         rows = (
             self.session.execute(query)
