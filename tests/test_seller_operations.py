@@ -21,7 +21,8 @@ def test_seller_cover_replaces_photo_and_preserves_imported_gallery(seller_shops
         role = session.scalar(text("SELECT current_user"))
     with db._engine.begin() as conn:
         conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON products TO {role}")
-        conn.exec_driver_sql(f"GRANT SELECT ON offers, categories, prices, stocks TO {role}")
+        conn.exec_driver_sql(f"GRANT SELECT ON offers, categories, prices, stocks, "
+                             f"agent_stock_reservations, agent_stock_reservation_items TO {role}")
     monkeypatch.setattr(media_config, "local_path", str(tmp_path))
     monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", json.dumps({
         "shop-a.example.test": shop_a, "shop-b.example.test": shop_b,

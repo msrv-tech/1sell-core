@@ -14,7 +14,7 @@ class AgentStockRepository:
 
     @staticmethod
     def available_quantity():
-        # Correlate with the stock row selected by the agent catalog query.
+        # A due hold still protects stock until payment reconciliation releases or consumes it.
         return literal_column("""
             stocks.qty - COALESCE((
                 SELECT SUM(line.qty)

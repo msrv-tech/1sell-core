@@ -10,6 +10,7 @@ import json
 from ..db import session_scope
 from ..mw.tenant import get_tenant_id
 from ..models.catalog import ProductPublic, ProductDetail, OfferPublic, Money, Price
+from ..repositories.agent_stock import AgentStockRepository, WAREHOUSE
 from ..services.markdown import markdown_renderer
 from ..utils.slug import normalize_slug
 
@@ -503,17 +504,18 @@ def get_product_detail(
                 t_prices.c.amount.label("price_amount"),
                 t_prices.c.currency.label("price_currency"),
                 t_prices.c.updated_at.label("price_updated_at"),
-                t_stocks.c.qty.label("stock_qty"),
+                AgentStockRepository.available_quantity().label("stock_qty"),
             )
+            .join_from(t_offers, t_products, t_offers.c.product_id == t_products.c.id)
             .outerjoin(t_prices, and_(
                 t_offers.c.id == t_prices.c.offer_id,
                 t_prices.c.price_type == "regular",
             ))
             .outerjoin(t_stocks, and_(
                 t_stocks.c.offer_id == t_offers.c.id,
-                t_stocks.c.warehouse_id == "main",
+                t_stocks.c.warehouse_id == WAREHOUSE,
             ))
-            .where(t_offers.c.product_id == product_id)
+            .where(t_products.c.id == product_id, t_products.c.tenant_id == get_tenant_id())
         )
 
         offers_rows = s.execute(offers_stmt).mappings().all()
@@ -659,7 +661,7 @@ def list_catalog_offers(
         stmt = (
             select(t_offers, t_prices.c.price_type, t_prices.c.amount, t_prices.c.currency,
                    t_prices.c.updated_at.label("price_updated_at"),
-                   t_stocks.c.qty.label("stock_qty"))
+                   AgentStockRepository.available_quantity().label("stock_qty"))
             .join(t_products, t_offers.c.product_id == t_products.c.id)
             .outerjoin(t_prices, and_(
                 t_offers.c.id == t_prices.c.offer_id,
@@ -667,7 +669,7 @@ def list_catalog_offers(
             ))
             .outerjoin(t_stocks, and_(
                 t_stocks.c.offer_id == t_offers.c.id,
-                t_stocks.c.warehouse_id == "main",
+                t_stocks.c.warehouse_id == WAREHOUSE,
             ))
             .where(t_products.c.tenant_id == get_tenant_id())
         )

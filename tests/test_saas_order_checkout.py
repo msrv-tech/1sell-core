@@ -9,7 +9,7 @@ from src.core.db import session_scope
 from src.core.services.agent_stock_cleanup import cleanup_agent_stock_once
 
 from test_agent_checkout import PREFIX, checkout
-from test_checkout_stock_reservations import buy, expire, state
+from test_checkout_stock_reservations import assert_public_stock, buy, expire, state
 
 
 ORDERS = "/api/v1/orders"
@@ -136,9 +136,12 @@ def test_guest_and_agent_compete_for_the_last_unit(storefront):
     )
     order_id = ordinary.json()["id"] if ordinary.status_code == 201 else delegated.json()["order_id"]
     assert tuple(state(order_id)) == ("held", 1, 1, shop)
+    product = offer.removeprefix("offer-")
+    assert_public_stock(client, guest, product, offer, 0)
     expire(order_id)
     cleanup_agent_stock_once()
     assert tuple(state(order_id)) == ("expired", 1, 1, shop)
+    assert_public_stock(client, guest, product, offer, 1)
     next_order = client.post(ORDERS, headers=guest, json=order_body(offer))
     assert next_order.status_code == 201, next_order.text
 

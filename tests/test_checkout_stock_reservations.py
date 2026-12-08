@@ -94,8 +94,21 @@ def expire(order_id):
         """), {"order_id": order_id})
 
 
+def assert_public_stock(client, request_headers, product_id, offer_id, quantity):
+    detail = client.get(f"/api/v1/catalog/products/{product_id}", headers=request_headers)
+    listing = client.get("/api/v1/catalog/offers", headers=request_headers, params={"product_id": product_id})
+    assert detail.status_code == 200, detail.text
+    assert listing.status_code == 200, listing.text
+    for offers in (detail.json()["offers"], listing.json()):
+        offer = next(offer for offer in offers if offer["id"] == offer_id)
+        assert (offer["available_quantity"], offer["in_stock"]) == (quantity, quantity > 0)
+    return detail.headers["ETag"], listing.headers["ETag"]
+
+
 def test_last_unit_concurrency_repeat_and_shop_isolation(shops):
-    client, buyer, (shop, offer), (other_shop, _) = shops
+    client, buyer, (shop, offer), (other_shop, other_offer) = shops
+    product = offer.removeprefix("offer-")
+    baseline = assert_public_stock(client, {"X-Tenant-Id": shop}, product, offer, 1)
     prepared = [prepare(client, shop, buyer), prepare(client, shop, buyer)]
     other = prepare(client, other_shop, buyer)
     barrier = Barrier(2)
@@ -111,6 +124,9 @@ def test_last_unit_concurrency_repeat_and_shop_isolation(shops):
     payment = results[winner].json()
     assert buy(client, prepared[winner], "retry").json() == payment
     assert tuple(state(payment["order_id"])) == ("held", 1, 1, shop)
+    reserved = assert_public_stock(client, {"X-Tenant-Id": shop}, product, offer, 0)
+    assert all(fresh != old for fresh, old in zip(reserved, baseline))
+    assert_public_stock(client, {"X-Tenant-Id": other_shop}, f"other-{product}", other_offer, 1)
 
     imported = client.post("/api/v1/stocks:batch", headers=headers(shop, "integration-key"), json=[
         {"offer_id": offer, "warehouse_id": "main", "qty": 1},
@@ -135,7 +151,8 @@ def test_last_unit_concurrency_repeat_and_shop_isolation(shops):
 
 @pytest.mark.parametrize("expired", [False, True])
 def test_cancel_or_expire_releases_the_unit(shops, expired):
-    client, buyer, (shop, _), _ = shops
+    client, buyer, (shop, offer), _ = shops
+    product = offer.removeprefix("offer-")
     first, second = prepare(client, shop, buyer), prepare(client, shop, buyer)
     result = buy(client, first)
     assert result.status_code == 200, result.text
@@ -143,12 +160,14 @@ def test_cancel_or_expire_releases_the_unit(shops, expired):
     integration = headers(shop, "integration-key")
     if expired:
         expire(payment["order_id"])
+        assert_public_stock(client, {"X-Tenant-Id": shop}, product, offer, 0)
         cleanup_agent_stock_once()
     else:
         response = client.post(f"/api/v1/payments/intents/{payment['payment_id']}", headers=integration)
         assert response.status_code == 200, response.text
 
     assert tuple(state(payment["order_id"])) == ("released", 1, 1, shop)
+    assert_public_stock(client, {"X-Tenant-Id": shop}, product, offer, 1)
     late = client.post("/api/v1/payments/webhook/dev", headers=integration, json={
         "payment_id": payment["payment_id"], "status": "succeeded",
     })
