@@ -10,7 +10,7 @@ from sqlalchemy import MetaData, Table, select, func, update, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 from src.core.db import session_scope
-from src.core.mw.tenant import get_tenant_id
+from src.core.mw.tenant import get_tenant_id, integration_access_mode
 from src.core.repositories.coupons import CouponsRepository
 from src.core.repositories.idempotency import IdempotencyRepository
 from src.core.services.coupons import (
@@ -23,6 +23,7 @@ from src.core.services.coupons import (
     CouponMinOrderAmountError,
     CouponValidationError,
 )
+from .orders_create import _storefront_user
 
 
 router = APIRouter(tags=["Cart"], responses={401: {"description": "Unauthorized"}, 403: {"description": "Forbidden"}})
@@ -43,6 +44,15 @@ def _find_or_create_cart(
     tenant_carts = select(t_carts).where(t_carts.c.tenant_id == tenant_id)
     guest_token: Optional[str] = request.cookies.get("guest_token")
     cart_row = None
+
+    if integration_access_mode() == "saas":
+        x_user_id = _storefront_user(s, request)
+        if x_user_id:
+            tenant_carts = tenant_carts.where(t_carts.c.user_id == x_user_id)
+        elif guest_token:
+            tenant_carts = tenant_carts.where(t_carts.c.user_id.is_(None), t_carts.c.guest_token == guest_token)
+        elif cart_id:
+            raise HTTPException(status_code=404, detail={"code": "cart_not_found", "message": "cart not found"})
 
     # Если передан cart_id - ищем по нему
     if cart_id:
@@ -70,7 +80,7 @@ def _find_or_create_cart(
             cart_row = s.execute(
                 tenant_carts.where(t_carts.c.user_id == x_user_id).limit(1)
             ).mappings().first()
-        if not x_user_id:
+        if not x_user_id and guest_token:
             cart_row = s.execute(
                 tenant_carts.where(t_carts.c.guest_token == guest_token).limit(1)
             ).mappings().first()
@@ -226,6 +236,14 @@ def add_item(
         if s.scalar(offer_query) is None:
             raise HTTPException(status_code=422, detail={"code": "offer_not_found", "message": "offer_id not found"})
 
+        cart_row = None
+        if integration_access_mode() == "saas":
+            cart_row, _ = _find_or_create_cart(
+                s, request, response, cart_id, x_user_id, create_if_not_found=True
+            )
+            cart_id = cart_row["id"]
+            x_user_id = cart_row["user_id"]
+
         # Проверяем idempotency, если передан ключ
         if x_idempotency_key:
             idempotency = IdempotencyRepository(s)
@@ -256,11 +274,10 @@ def add_item(
         t_prices = Table("prices", md, autoload_with=s.bind)
         t_stocks = Table("stocks", md, autoload_with=s.bind)
 
-        # locate or create cart
-        cart_row, guest_token = _find_or_create_cart(
-            s, request, response, cart_id, x_user_id, create_if_not_found=True
-        )
-
+        if cart_row is None:
+            cart_row, _ = _find_or_create_cart(
+                s, request, response, cart_id, x_user_id, create_if_not_found=True
+            )
         cart_id = cart_row["id"]
 
         # determine price snapshot and validate presence

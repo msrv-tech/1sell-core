@@ -1,10 +1,34 @@
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from uuid import uuid4
 
 from src.core.app import create_app
+from src.core.db import session_scope
 from cart_test_utils import ensure_clean_cart, get_test_offers_for_cart, setup_test_coupons
 
 
 client = TestClient(create_app())
+
+
+def test_saas_new_guest_gets_its_own_cart_and_cookie(monkeypatch):
+    tenant = f"cart-isolation-{uuid4().hex}"
+    monkeypatch.setenv("INTEGRATION_ACCESS_MODE", "saas")
+    monkeypatch.setenv("SAAS_VERIFIED_DOMAINS", f'{{"shop.example.test":"{tenant}"}}')
+    with session_scope(tenant_id=tenant) as session:
+        session.execute(text("INSERT INTO tenants (id, name) VALUES (:tenant, :tenant)"), {"tenant": tenant})
+        session.execute(text("INSERT INTO carts (id, tenant_id, user_id) VALUES (:id, :tenant, 'buyer')"),
+                        {"id": uuid4().hex, "tenant": tenant})
+
+    with TestClient(create_app(), base_url="https://shop.example.test") as first, \
+            TestClient(create_app(), base_url="https://shop.example.test") as second:
+        initial = first.get("/api/v1/cart")
+        other = second.get("/api/v1/cart")
+        assert initial.status_code == other.status_code == 200
+        assert initial.json()["items"] == other.json()["items"] == []
+        assert initial.json()["id"] != other.json()["id"]
+        assert len(initial.headers.get_list("set-cookie")) == 1
+        assert first.get("/api/v1/cart").json()["id"] == initial.json()["id"]
+        assert second.get("/api/v1/cart").json()["id"] == other.json()["id"]
 
 
 def test_cart_flow_positive_and_etag():
