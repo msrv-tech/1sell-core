@@ -90,6 +90,11 @@ def test_registered_binding_controls_batches_and_exports(integration_shops):
         assert response.status_code == 200
         assert {order["id"] for order in response.json()} == {shop}
 
+    response = client.get(export, headers=writer_headers, params={"order_id": shop_a})
+    assert response.status_code == 200 and [order["id"] for order in response.json()] == [shop_a]
+    response = client.get(export, headers=writer_headers, params={"order_id": shop_b})
+    assert response.status_code == 200 and response.json() == []
+
     assert client.post(f"{export}:enqueue", headers=reader_headers).status_code == 403
     response = client.post(f"{export}:enqueue", headers=writer_headers)
     assert response.status_code == 200

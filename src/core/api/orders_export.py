@@ -32,6 +32,7 @@ def export_orders(
     limit: int = Query(default=100, ge=1, le=1000),
     cursor: Optional[str] = Query(default=None),
     updated_since: Optional[str] = Query(default=None),
+    order_id: Optional[str] = Query(default=None, min_length=1, max_length=64),
 ):
     # фильтрация и сортировка идентичны /orders, но читаем напрямую из БД
     since_dt = _parse_dt(updated_since) if updated_since else None
@@ -41,6 +42,8 @@ def export_orders(
     with session_scope(tenant_id=tenant_id) as s:
         t = Table("orders", MetaData(), autoload_with=s.connection())
         stmt = select(t).where(t.c.tenant_id == tenant_id)
+        if order_id is not None:
+            stmt = stmt.where(t.c.id == order_id)
         if since_dt is not None and hasattr(t.c, "updated_at"):
             stmt = stmt.where(t.c.updated_at > since_dt)
         if hasattr(t.c, "updated_at"):

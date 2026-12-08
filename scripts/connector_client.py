@@ -65,8 +65,8 @@ class ConnectorClient:
             raise ValueError("An imported order requires a stable, tenant-scoped ID")
         return self._request("POST", "/api/v1/orders", headers=self.authorization, key=key, json=order).json()
 
-    def export_orders(self, *, cursor=None):
-        params = {"cursor": cursor} if cursor is not None else {}
+    def export_orders(self, *, cursor=None, order_id=None):
+        params = {name: value for name, value in (("cursor", cursor), ("order_id", order_id)) if value is not None}
         response = self._request("GET", "/api/v1/orders/export", headers=self.authorization, params=params)
         return response.json(), response.headers.get("X-Next-Cursor")
 
